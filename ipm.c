@@ -1344,6 +1344,122 @@ static int qp_solve_condensed(const SpChol *L, int n, int m, const int *Qp,
     return 0;
 }
 
+/* The augmented matrix keeps the sparsity of Q and A. Transpose the
+ * stored lower triangle of Q into the upper CSC expected by spqd. */
+typedef struct {
+    SpQd *factor;
+    int *map;
+    double *values, *step, *error;
+} QpDirect;
+
+static void qp_direct_free(QpDirect *kkt)
+{
+    spqd_free(kkt->factor);
+    free(kkt->map);
+    free(kkt->values);
+    free(kkt->step);
+    free(kkt->error);
+    *kkt = (QpDirect){0};
+}
+
+static void qp_direct_init(QpDirect *kkt, int n, int m, const int *Qp,
+                           const int *Qi, const int *rp, const int *ri,
+                           const double *rv)
+{
+    int size = n + m, nzQ = Qp[n], nz = nzQ + rp[m] + m;
+    int *p = calloc((size_t)size + 1, sizeof(*p));
+    int *row = malloc((size_t)nz * sizeof(*row));
+    int *cursor = malloc((size_t)n * sizeof(*cursor));
+    int *sign = malloc((size_t)size * sizeof(*sign));
+    kkt->map = malloc((size_t)nzQ * sizeof(*kkt->map));
+    kkt->values = malloc((size_t)nz * sizeof(*kkt->values));
+    kkt->step = malloc((size_t)size * sizeof(*kkt->step));
+    kkt->error = malloc((size_t)size * sizeof(*kkt->error));
+    if (!p || !row || !cursor || !sign || !kkt->map ||
+        !kkt->values || !kkt->step || !kkt->error) goto done;
+    for (int j = 0; j < n; j++) {
+        sign[j] = 1;
+        for (int q = Qp[j]; q < Qp[j+1]; q++) p[Qi[q]+1]++;
+    }
+    for (int j = 0; j < n; j++) {
+        p[j+1] += p[j];
+        cursor[j] = p[j];
+    }
+    for (int j = 0; j < n; j++) for (int q = Qp[j]; q < Qp[j+1]; q++) {
+        int k = cursor[Qi[q]]++;
+        row[k] = j;
+        kkt->map[q] = k;
+    }
+    for (int i = 0; i < m; i++) {
+        int k = p[n+i];
+        for (int q = rp[i]; q < rp[i+1]; q++) {
+            row[k] = ri[q];
+            kkt->values[k++] = -rv[q];
+        }
+        row[k] = n+i;
+        sign[n+i] = -1;
+        p[n+i+1] = k+1;
+    }
+    kkt->factor = spqd_analyze(size, p, row, sign);
+done:
+    free(p); free(row); free(cursor); free(sign);
+    if (!kkt->factor) qp_direct_free(kkt);
+}
+
+static int qp_direct_factor(QpDirect *kkt, int m, const int *rp,
+                            int nzQ, const double *Mv, double delta)
+{
+    for (int q = 0; q < nzQ; q++) kkt->values[kkt->map[q]] = Mv[q];
+    for (int i = 0; i < m; i++) kkt->values[nzQ+rp[i+1]+i] = -delta;
+    return spqd_factor(kkt->factor, kkt->values, 0.0);
+}
+
+/* Solve for both steps without forming M^-1 A'. Check the original
+ * regularized equations and use the same factor for one refinement. */
+static int qp_direct_solve(QpDirect *kkt, int n, int m, const int *Qp,
+                           const int *Qi, const double *Mv, const int *rp,
+                           const int *ri, const double *rv, double delta,
+                           const double *pr, const double *rhs,
+                           double *dx, double *dy)
+{
+    double *x = kkt->step, *y = x+n, *res = kkt->error;
+    memcpy(x, rhs, (size_t)n * sizeof(*x));
+    memcpy(y, pr, (size_t)m * sizeof(*y));
+    if (spqd_solve(kkt->factor, x)) return -1;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        memcpy(res, rhs, (size_t)n * sizeof(*res));
+        double scale = 1.0;
+        for (int j = 0; j < n; j++) {
+            scale = fmax(scale, fabs(rhs[j]));
+            for (int q = Qp[j]; q < Qp[j+1]; q++) {
+                int i = Qi[q];
+                res[i] -= Mv[q]*x[j];
+                if (i != j) res[j] -= Mv[q]*x[i];
+            }
+        }
+        int valid = 1;
+        for (int i = 0; i < m; i++) {
+            double r = pr[i] + delta*y[i];
+            for (int q = rp[i]; q < rp[i+1]; q++) {
+                r += rv[q]*x[ri[q]];
+                res[ri[q]] += rv[q]*y[i];
+            }
+            res[n+i] = r;
+            if (!(fabs(r) <= 1e-9*(1.0+fabs(pr[i])))) valid = 0;
+        }
+        for (int j = 0; j < n; j++)
+            if (!(fabs(res[j]) <= 1e-9*scale)) valid = 0;
+        if (valid) {
+            memcpy(dx, x, (size_t)n * sizeof(*dx));
+            memcpy(dy, y, (size_t)m * sizeof(*dy));
+            return 0;
+        }
+        if (attempt || spqd_solve(kkt->factor, res)) return -1;
+        for (int j = 0; j < n+m; j++) x[j] += res[j];
+    }
+    return -1;
+}
+
 /**
  * Solves a QP in CSC format using sparse Mehrotra IPM with Q + D regularization.
  *
@@ -1540,6 +1656,10 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
         }
     }
 
+    QpDirect direct = {0};
+    if (!slack && n >= 48 && (long long)n + m <= 1000 &&
+        nnzQ <= 8*n && nnzA <= 10*m)
+        qp_direct_init(&direct, n, m, Qptr, Qrow, rptr, ridx, rval);
     int status = IPM_MAXITER, no_progress = 0;
     for (int it = 0; it < max_iter; it++) {
         if (primal_cb_iter_on) primal_cb_iter(90);
@@ -1589,8 +1709,12 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
         SpChol *Lc = slack ? qp_factor_condensed(d, m, Qptr, Qrow, Mval, rptr,
                                                 ridx, rval, slack, delta, weight, condensed) : NULL;
         SpChol *Lm = NULL, *Lk = NULL;
+        int use_direct = direct.factor &&
+            qp_direct_factor(&direct, m, rptr, nnzQ, Mval, delta) == 0;
 legacy:
-        if (!Lc) {
+        /* A rejected direct or condensed step recomputes both RHS solves
+         * from the current iterate with the original Schur factorization. */
+        if (!Lc && !use_direct) {
             Lm = dense_q ? qp_chol_dense_block(n, dense_q, Qptr, Qrow, Mval) : NULL;
             if (!Lm) Lm = spchol_factor(n, Qptr, Qrow, Mval);
             if (!Lm) { status = IPM_SINGULAR; break; }
@@ -1617,7 +1741,13 @@ legacy:
 
         /* ---- affine predictor (target = -xz) ---- */
         for (int j = 0; j < n; j++) u[j] = -x[j] * z[j] / (x[j] + dp) - rd[j];
-        if (Lc) {
+        if (use_direct) {
+            if (qp_direct_solve(&direct, n, m, Qptr, Qrow, Mval, rptr, ridx, rval,
+                                delta, rp, u, dxA, dyA)) {
+                use_direct = 0;
+                goto legacy;
+            }
+        } else if (Lc) {
             if (qp_solve_condensed(Lc, n, m, Qptr, Qrow, Mval, rptr, ridx, rval,
                                    slack, weight, delta, rp, u, dxA, dyA, tmpn)) {
                 spchol_free(Lc); Lc = NULL;
@@ -1660,7 +1790,13 @@ legacy:
 
         /* ---- corrector ---- */
         for (int j = 0; j < n; j++) u[j] = (sigma*mu - x[j]*z[j] - dxA[j]*dzA[j]) / (x[j] + dp) - rd[j];
-        if (Lc) {
+        if (use_direct) {
+            if (qp_direct_solve(&direct, n, m, Qptr, Qrow, Mval, rptr, ridx, rval,
+                                delta, rp, u, dxC, tmpm)) {
+                use_direct = 0;
+                goto legacy;
+            }
+        } else if (Lc) {
             int rc = qp_solve_condensed(Lc, n, m, Qptr, Qrow, Mval, rptr, ridx, rval,
                                         slack, weight, delta, rp, u, dxC, tmpm, tmpn);
             spchol_free(Lc); Lc = NULL;
@@ -1704,6 +1840,7 @@ legacy:
         for (int j = 0; j < n; j++) { x[j] += ap*dxC[j]; z[j] += ad*dzC[j]; }
         for (int i = 0; i < m; i++) y[i] += ad*tmpm[i];
     }
+    qp_direct_free(&direct);
     free(slack); free(weight); free(condensed);
     IPMQP_FREE();
 #undef IPMQP_FREE

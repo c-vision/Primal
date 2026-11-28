@@ -23546,8 +23546,53 @@ static void test_t341(void) {
     }
 }
 
+/* Independent pairs force both equality and upper-bound multipliers in
+ * a QP large enough for the sparse engine, with off-diagonal Hessian entries. */
+static void test_t342(void) {
+    cur_name = "T342 direct sparse QP with equalities and bounds";
+    enum { PAIRS = 80, VARS = 2*PAIRS };
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t, VARS);
+    PRIMAL_appendcons(t, PAIRS);
+    for (int i = 0; i < PAIRS; i++) {
+        int j = 2*i;
+        PRIMAL_putvarbound(t, j, i%2 ? PRIMAL_BK_RA : PRIMAL_BK_LO, 0.0, 0.6);
+        PRIMAL_putvarbound(t, j+1, PRIMAL_BK_LO, 0.0, 0.0);
+        PRIMAL_putarow(t, i, 2, (int[]){j,j+1}, (double[]){1.0,1.0});
+        PRIMAL_putconbound(t, i, PRIMAL_BK_FX, 1.0, 1.0);
+        PRIMAL_putqobjij(t, j, j, 1.0);
+        PRIMAL_putqobjij(t, j+1, j, 0.5);
+        PRIMAL_putqobjij(t, j+1, j+1, 2.0);
+    }
+    check_rc(PRIMAL_optimize(t), PRIMAL_RES_OK, "solve sparse QP");
+    double x[VARS] = {0}, y[PAIRS] = {0}, upper[VARS] = {0};
+    check_rc(PRIMAL_getxx(t, PRIMAL_SOL_ITR, x), PRIMAL_RES_OK, "primal variables");
+    check_rc(PRIMAL_gety(t, PRIMAL_SOL_ITR, y), PRIMAL_RES_OK, "equality multipliers");
+    check_rc(PRIMAL_getsux(t, PRIMAL_SOL_ITR, upper), PRIMAL_RES_OK, "bound multipliers");
+    double xerr = 0.0, yerr = 0.0, uerr = 0.0;
+    for (int i = 0; i < PAIRS; i++) {
+        double first = i%2 ? 0.6 : 0.75;
+        xerr = fmax(xerr, fabs(x[2*i]-first));
+        xerr = fmax(xerr, fabs(x[2*i+1]-(1.0-first)));
+        yerr = fmax(yerr, fabs(y[i]+(i%2 ? 1.1 : 0.875)));
+        uerr = fmax(uerr, fabs(upper[2*i]-(i%2 ? 0.3 : 0.0)));
+    }
+    check(xerr <= 1e-7 && yerr <= 1e-7 && uerr <= 1e-7, "analytical primal and dual points");
+    double obj = NAN, dual = NAN, pr = INFINITY, pv = INFINITY;
+    double dr = INFINITY, dv = INFINITY;
+    check_rc(PRIMAL_getsolutioninfo(t, PRIMAL_SOL_ITR, &obj, &pr, &pv, NULL, NULL, NULL,
+                                   &dual, &dr, &dv, NULL, NULL),
+             PRIMAL_RES_OK, "original solution metrics");
+    check(fabs(obj-35.9) <= 1e-7 && fabs(obj-dual) <= 1e-8*(1.0+fabs(obj)+fabs(dual)),
+          "analytical objective and duality gap");
+    check(fmax(fmax(pr,pv),fmax(dr,dv)) <= 1e-8, "primal and dual residuals");
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t342();
     test_t341();
     test_t340();
     test_t339();

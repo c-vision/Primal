@@ -18,7 +18,10 @@ solves report feasible incumbents and optimality status.
 
 ## What it solves
 
-- **LP, QP** — presolve, then simplex or a Mehrotra interior point.
+- **LP, QP** — presolve, then simplex for LP or a Mehrotra interior
+  point for LP and convex QP. Sparse QPs can reuse an augmented KKT
+  factorization for the predictor and corrector.
+  [QP algorithms](algorithms/quadratic_programming.md#direct-factorization-of-the-sparse-kkt-system)
 - **MILP, MIQP** — branch & bound with cutting planes, strong branching,
   probing and primal heuristics. For some integer covers with shared
   capacity, Primal can certify the exact optimum using a cost cutoff
@@ -382,6 +385,10 @@ statuses and unresolved cases.
 On SDPLIB `control1`, equilibration and dualization cut Primal's solve
 time from 57.44 ms to 3.95 ms at the common `1e-8` accuracy criterion.
 Clarabel takes 3.36 ms. [SDPLIB `control1` comparison](BENCHMARKS.md#verifica-sdplib-control1-del-2026-11-28)
+
+On Maros–Mészáros `CVXQP1_S`, direct sparse KKT solves cut Primal's
+median from 10.175 ms to 0.572 ms at the same accuracy criterion.
+Clarabel takes 0.463 ms. [Maros–Mészáros `CVXQP1_S` comparison](BENCHMARKS.md#verifica-cvxqp1_s-del-2026-11-28)
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
 [EXP and SDP comparison](BENCHMARKS.md#verifica-exp-e-sdp-del-2026-11-28) ·

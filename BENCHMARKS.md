@@ -599,6 +599,7 @@ aggiorna i tempi di Primal su otto istanze e i riferimenti indicati nella
 relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 27 novembre.
 Le colonne Primal, Clarabel e SCS di `gp_dave_1`, `theta1`, `qap5` e `truss1`
 sono del 28 novembre, come le misure Primal e Clarabel di `control1`.
+Per `CVXQP1_S`, i tempi di Primal, HiGHS, Clarabel e SCS sono del 28 novembre.
 Le righe `ex1223a` e `HS21` usano anche i confronti ripetuti riportati
 più sotto. Le colonne Primal e Clarabel di `beck751` e `rijc781`
 sono del 28 novembre. Il confronto tra Primal, Clarabel e SCS
@@ -613,6 +614,7 @@ Il trattino nella colonna Pajarito indica che manca un tempo valido per lo stess
 [SDPLIB control1 e hinf1](#verifica-sdplib-control1-e-hinf1-del-2026-11-25) ·
 [Nuovo confronto control1](#verifica-sdplib-control1-del-2026-11-28) ·
 [PRIMAL1](#verifica-primal1-del-2026-11-26) ·
+[`CVXQP1_S`](#verifica-cvxqp1_s-del-2026-11-28) ·
 [Selezione binaria con PSD](#verifica-cblib-selezione-binaria-con-psd-del-2026-11-26)
 
 49 istanze da cinque set pubblici, scaricate da `bench/fetch_instances.py`
@@ -670,7 +672,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | QAFIRO | maros-meszaros | qp | 32 x 27 | 0.0005 | 0.0005 | **0.0002** | **0.0002** | 0.0042 | 0.0028 | -1.59078 |
 | DUAL1 | maros-meszaros | qp | 85 x 1 | 0.0021 | **0.0011** | 0.0022 | **0.0011** | 0.0784 | 0.0116 | 0.035013 |
 | PRIMAL1 | maros-meszaros | qp | 325 x 85 | 0.008826 (`OPTIMAL`) | 0.0116 | 0.002543 | **0.001159** | 0.9942 | 0.1304 | -0.0350129657 |
-| CVXQP1_S | maros-meszaros | qp | 100 x 50 | 0.0100 | 0.0009 | **0.0006** | 0.0014 | 0.1125 | N/A | 11590.7 |
+| CVXQP1_S | maros-meszaros | qp | 100 x 50 | 0.000572 (`OPTIMAL`) | 0.000834 ✗ | **0.000463** | 0.001187 | 0.1125 | N/A | 11590.71811977 |
 | afiro | netlib | lp | 32 x 27 | **0.0001** | 0.0003 | 0.0002 | 0.0004 | 0.0007 | 0.0018 | -464.753 |
 | adlittle | netlib | lp | 97 x 56 | 0.0006 | 0.0007 | **0.0005** | 0.0014 | 0.0018 | 0.0070 | 225495 |
 | blend | netlib | lp | 83 x 74 | 0.0010 | 0.0008 | **0.0005** | 0.0013 | 0.0017 | 0.0029 | -30.8121 |
@@ -882,6 +884,31 @@ Su `gp_dave_1`, il ripristino dei moltiplicatori delle righe originali
 riduce il residuo di stazionarietà pubblicato da `3.312` a `1.70e-10`.
 L'obiettivo primale e il gap relativo rimangono rispettivamente
 `5.506526406863336` e `5.92e-10` nella verifica fra le due build.
+
+### Verifica CVXQP1_S del 2026-11-28
+
+Il QP Maros–Mészáros ha 100 variabili, 50 uguaglianze, 672 elementi
+non nulli nella Hessiana simmetrica e 148 nella matrice delle uguaglianze.
+Il percorso diretto fattorizza il KKT aumentato sparso e riusa lo stesso
+fattore numerico per predittore e correttore.
+[Equazioni e politica di ripiego](algorithms/quadratic_programming.md#direct-factorization-of-the-sparse-kkt-system)
+
+| Solver | Mediana (ms) | Obiettivo | Residuo massimo | Gap relativo massimo |
+|---|---:|---:|---:|---:|
+| Primal `724c070` | 10.175 | 11590.71811977427 | 3.06e-10 | 8.84e-11 |
+| Primal | 0.572 | 11590.71811977427 | 3.06e-10 | 8.84e-11 |
+| Clarabel 0.11.1 | **0.463** | 11590.71812054497 | 1.08e-12 | 1.43e-10 |
+| SCS 3.3.1 | 1.187 | 11590.71811942696 | 6.81e-10 | 2.65e-14 |
+| HiGHS 1.15.1 | 0.834 ✗ | 11590.71811942677 | 1.32e-7 | 2.29e-10 |
+
+Mediane di 21 solve intercalati a un thread dopo il riscaldamento.
+Primal (`-O2`), Clarabel e SCS usano tolleranze `1e-8`. HiGHS usa
+`1e-8` per ammissibilità primale e duale. Per ogni prova, il controllo
+indipendente usa le matrici del file MAT originale per ricalcolare
+obiettivo, violazione delle righe e dei bound, stazionarietà e gap.
+Il tempo HiGHS è fuori dal criterio comune `1e-8` sulla stazionarietà
+in unità originali. I tempi escludono lettura e costruzione del solver
+di riferimento. La misura SCIP nella tabella principale risale al 19 novembre.
 
 ### Verifica PRIMAL1 del 2026-11-26
 

@@ -66,7 +66,7 @@ $\begin{pmatrix}-(Q+D+\delta I)&A^\top\\A&-\delta I\end{pmatrix}$ with
 $\delta=10^{-8}$ (raised by a factor of 100 if the factorization fails). The two
 engines solve slightly different regularized systems.
 
-**Two ways to solve the sparse system.**
+**Three ways to solve the sparse system.**
 
 1. *Schur complement.* Factor $M$ by Cholesky, form $W=M^{-1}A^\top$ and
    $K=AW+\delta I$ ($m\times m$), factor $K$, then
@@ -75,6 +75,49 @@ engines solve slightly different regularized systems.
    (at least 80% of its lower triangle nonzero) `qp_chol_dense_block` factors
    that block densely.
 2. *Condensing private slacks*, below, when every row has a private slack column.
+3. *Factoring the augmented system directly* when both $Q$ and $A$ are sparse.
+
+## Direct factorization of the sparse KKT system
+
+Multiply the regularized equality equation by $-1$ to obtain a symmetric
+system on the primal direction and the equality multipliers.
+
+$$
+\begin{pmatrix}
+M & -A^\top\\
+-A & -\delta I
+\end{pmatrix}
+\begin{pmatrix}\Delta x\\ \Delta y\end{pmatrix}
+=
+\begin{pmatrix}u\\r_p\end{pmatrix}.
+$$
+
+Here $M=Q+D$ is positive definite and $-\delta I$ is negative definite.
+Eliminating $\Delta x$ gives the negative definite Schur complement
+$-A M^{-1} A^\top-\delta I$. This block structure permits a
+symmetric $LDL^\top$ factorization with scalar pivots. The implementation
+uses a fill-reducing permutation and scales the rows and columns together
+before numerical factorization.
+
+The nonzero pattern comes from $Q$, $A$ and the diagonals. It stays fixed
+as the barrier changes $D$ and $\delta$, so PRIMAL computes the ordering
+and symbolic factorization once per solve. Each iteration factors the
+updated values once, then uses that factor for both right-hand sides.
+For a sparse $Q$, even a sparse $A$ can give a dense $A M^{-1} A^\top$.
+The augmented form saves the work of forming $M^{-1}A^\top$ and lets the
+fill in the factor determine the cost of triangular solves.
+
+`qp_direct_init` and `qp_direct_solve` in [`ipm.c`](../ipm.c) use
+`spqd_*` for standard forms with $n\ge48$, $m+n\le1000$, at most
+$8n$ stored Hessian entries and $10m$ entries in $A$. The route applies
+when private-slack condensation is unavailable. It checks each direction
+in the original regularized equations, using the same residual criteria
+as the condensed route below. One refinement step reuses the factor.
+If factorization or a direction check fails, the iteration computes
+both directions by the original Schur complement. Test `T342` checks
+the primal solution, equality and bound multipliers, and objective
+on coupled quadratic pairs.
+[Measured result](../BENCHMARKS.md#verifica-cvxqp1_s-del-2026-11-28)
 
 ## Condensing one private slack per row
 
