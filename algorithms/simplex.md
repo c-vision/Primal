@@ -240,9 +240,14 @@ The route is decided in `opt_routes` and `std_route_method`
   point** unless the caller selected a simplex optimizer; a smaller LP goes to
   the **simplex** (method 0). `PRIMAL_IPAR_OPTIMIZER` set to a simplex value forces the
   simplex at any size ([interior point](interior_point.md)).
-- Method 0 first tries `simplex_crash_basis` and the revised method. If the
-  crash basis is infeasible, singular or the revised method stops, it runs the
-  two-phase tableau. `GMB_SIMPLEX_TABLEAU` skips the crash attempt.
+- In automatic mode, method 0 starts with the two-phase tableau when the
+  standard form has at most 64 rows, 64 columns and $m\cdot n\le 2000$.
+  On these small tableaux, the cost of building and checking a crash basis
+  can exceed the cost of phase I. In the other cases, method 0 first tries
+  `simplex_crash_basis` and the revised method. An infeasible or singular
+  crash basis or a stopped revised solve leads to the two-phase tableau.
+  `GMB_SIMPLEX_TABLEAU` skips the crash attempt.
+  [Netlib measurement](../BENCHMARKS.md#verifica-netlib-afiro-del-2026-11-28)
 - With `PRIMAL_IPAR_NUM_THREADS > 1`, and when the route chose the simplex or the
   dense interior point (method 0 or 1), four engines race on the same standard
   form: the tableau, the dense and the sparse interior point and the dual simplex

@@ -590,7 +590,7 @@ di tempo, contro il riferimento −1296.12.
 
 Le righe `port_*`, `expdesign_D_*` e `kpart_diw.15.4.29` riportano
 gli esiti, gli obiettivi e i tempi delle verifiche del 25 novembre.
-Per `infeas_clean_*`, `weak_clean_10_10_3` e `hinf1`, le
+Per `infeas_clean_10_10_1`, `weak_clean_10_10_3` e `hinf1`, le
 colonne Primal e Clarabel riportano i risultati del 25 novembre.
 Per `PRIMAL1`, le colonne Primal, Clarabel e SCS riportano il confronto
 del 26 novembre. Le righe `clsq_random_32_2_a`, `rt_2x4_3bars` e
@@ -600,6 +600,8 @@ relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 27 novembre.
 Le colonne Primal, Clarabel e SCS di `gp_dave_1`, `theta1`, `qap5` e `truss1`
 sono del 28 novembre, come le misure Primal e Clarabel di `control1`.
 Per `CVXQP1_S`, i tempi di Primal, HiGHS, Clarabel e SCS sono del 28 novembre.
+Le misure aggiornate di `afiro` e quelle di Primal e Clarabel per
+`infeas_clean_10_10_3` sono del 28 novembre.
 Le righe `ex1223a` e `HS21` usano anche i confronti ripetuti riportati
 più sotto. Le colonne Primal e Clarabel di `beck751` e `rijc781`
 sono del 28 novembre. Il confronto tra Primal, Clarabel e SCS
@@ -611,6 +613,8 @@ Il trattino nella colonna Pajarito indica che manca un tempo valido per lo stess
 [Partizionamento](#verifica-cblib-kpart-del-2026-11-25) ·
 [Portafogli](#verifica-cblib-portafogli-del-2026-11-25) ·
 [Inammissibilità SDP](#inammissibilità-sdp-cblib) ·
+[Certificato esatto CBLIB](#verifica-cblib-infeas_clean_10_10_3-del-2026-11-28) ·
+[Netlib afiro](#verifica-netlib-afiro-del-2026-11-28) ·
 [SDPLIB control1 e hinf1](#verifica-sdplib-control1-e-hinf1-del-2026-11-25) ·
 [Nuovo confronto control1](#verifica-sdplib-control1-del-2026-11-28) ·
 [PRIMAL1](#verifica-primal1-del-2026-11-26) ·
@@ -659,7 +663,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | HMCR-n20-m400 | cblib | pow | 2022 x 1603 | **0.002946** | N/A | 0.015535 | 0.052495 | N/A | 2.5334 | 0.0345743 |
 | HMCR-n20-m800 | cblib | pow | 4022 x 3203 | **0.005792** | N/A | fail | 0.104136 | N/A | 10.0290 | 0.0390837 |
 | infeas_clean_10_10_1 | cblib | sdp-infeas | 55 x 10 | **0.000010** (`PRIM_INFEAS`) | N/A | 0.003661 (`PrimalInfeasible`) | >60s | N/A | fail (SLOW_PROGRESS) | infeasible |
-| infeas_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | 0.000009 (`PRIM_INFEAS`) | N/A | 0.003072 (`AlmostPrimalInfeasible`) | 5.4682 | N/A | fail (SLOW_PROGRESS) | infeasible |
+| infeas_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | **0.000010** (`PRIM_INFEAS`) | N/A | 0.003182 (`AlmostPrimalInfeasible`, certificato verificato) | 5.4682 | N/A | fail (SLOW_PROGRESS) | infeasible |
 | weak_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | 0.000010 (`PRIM_INFEAS`) | N/A | 0.007492 (`AlmostSolved`) | >60s | N/A | fail (SLOW_PROGRESS) | infeasible |
 | control1 | sdplib | sdp | 21 x 70 | 0.003946 (`OPTIMAL`) | N/A | **0.003361** | >60s | N/A | 0.0039 | 17.7846267648 |
 | hinf1 | sdplib | sdp | 13 x 41 | 0.001729 (`OPTIMAL`) | N/A | 0.001320 ✗ | 0.1340 ✗ | N/A | 0.0029 ✗ | 2.0326007779 |
@@ -673,7 +677,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | DUAL1 | maros-meszaros | qp | 85 x 1 | 0.0021 | **0.0011** | 0.0022 | **0.0011** | 0.0784 | 0.0116 | 0.035013 |
 | PRIMAL1 | maros-meszaros | qp | 325 x 85 | 0.008826 (`OPTIMAL`) | 0.0116 | 0.002543 | **0.001159** | 0.9942 | 0.1304 | -0.0350129657 |
 | CVXQP1_S | maros-meszaros | qp | 100 x 50 | 0.000572 (`OPTIMAL`) | 0.000834 ✗ | **0.000463** | 0.001187 | 0.1125 | N/A | 11590.71811977 |
-| afiro | netlib | lp | 32 x 27 | **0.0001** | 0.0003 | 0.0002 | 0.0004 | 0.0007 | 0.0018 | -464.753 |
+| afiro | netlib | lp | 32 x 27 | **0.000084** | 0.000237 | 0.000093 | 0.000270 | 0.000334 | 0.0018 | -464.75314286 |
 | adlittle | netlib | lp | 97 x 56 | 0.0006 | 0.0007 | **0.0005** | 0.0014 | 0.0018 | 0.0070 | 225495 |
 | blend | netlib | lp | 83 x 74 | 0.0010 | 0.0008 | **0.0005** | 0.0013 | 0.0017 | 0.0029 | -30.8121 |
 | sc50a | netlib | lp | 48 x 50 | **0.0003** | **0.0003** | **0.0003** | 0.0010 | 0.0005 | 0.0016 | -64.5751 |
@@ -980,6 +984,61 @@ per Clarabel. La lettura del CBF e la conversione in dati triangolari
 sono fuori dai tempi. Il grassetto indica il tempo minore sulla riga
 con lo stesso verdetto esplicito.
 [Prova per riduzione facciale](algorithms/semidefinite_programming.md#detecting-infeasibility-on-coordinate-faces)
+
+### Verifica CBLIB infeas_clean_10_10_3 del 2026-11-28
+
+Primal dimostra l'inammissibilità per riduzione facciale in 10 µs.
+Clarabel 0.11.1 restituisce `AlmostPrimalInfeasible` in 3,182 ms.
+Il suo raggio supera un controllo indipendente sul CBF originale
+in tutte le 42 prove. Normalizzato a $b^\top y=-1$, il raggio
+ha un residuo massimo di stazionarietà pari a `3.26e-9`.
+
+È possibile verificare il verdetto anche senza tolleranze. Per
+$\langle A_i,X\rangle=b_i$, con $b_i$ pari all'opposto del termine
+`BCOORD`, si moltiplicano i coefficienti normalizzati del raggio
+per $10^5$ e li si arrotonda agli interi. Si ottiene questo vettore
+nell'ordine delle righe del CBF.
+
+```text
+297464836238 35671378 354272 -23018 -103077 100622 -57638 -19550 -16542 -45550
+```
+
+Il prodotto esatto $b^\top y$ vale $-99997$. Tutti i pivot della
+fattorizzazione $LDL^\top$ razionale della matrice
+$\sum_i y_i A_i$ sono positivi. Per un eventuale $X\succeq0$,
+il prodotto di traccia con questa matrice dovrebbe essere non
+negativo, in contraddizione con $b^\top y<0$.
+
+I tempi sono le mediane di due serie da 21 solve intercalati a un thread
+con tolleranze `1e-8`. Le due mediane di Primal sono 9 e 11 µs,
+quelle di Clarabel 3,081 e 3,283 ms. Lettura del CBF, costruzione dei solver e verifica
+dei certificati sono fuori dai tempi. SCS non ha prodotto un
+certificato valido nel ricontrollo. Su `weak_clean_10_10_3` manca
+un verdetto comparabile da parte dei riferimenti.
+
+### Verifica Netlib afiro del 2026-11-28
+
+Il tableau automatico di Primal riduce il tempo da 120,5 a 84,0 µs.
+La forma standard dopo presolve ha 33 righe e 57 colonne.
+
+| Solver | Mediana (µs) | Obiettivo | Residuo massimo | Gap relativo massimo |
+|---|---:|---:|---:|---:|
+| Primal `f2adf55` | 120,5 | -464.7531428571428 | 7.11e-14 | 0 |
+| Primal | **84,0** | -464.7531428571428 | 7.11e-14 | 0 |
+| Clarabel 0.11.1 | 93,0 | -464.7531428529684 | 3.84e-10 | 2.25e-11 |
+| HiGHS 1.15.1 | 236,8 | -464.7531428571429 | 1.42e-14 | 6.11e-17 |
+| SCS 3.3.1 | 269,6 | -464.7531428571400 | 3.75e-12 | 6.36e-15 |
+| SCIP 10.0.2 | 334,2 | -464.7531428571429 | 1.14e-13 | 1.23e-16 |
+
+I tempi escludono la lettura MPS e la costruzione del solver, a un
+thread. Ogni cella è la mediana di due mediane da 21 solve intercalati
+dopo il riscaldamento. SCIP è stato misurato in una serie da 21 solve.
+Il controllo del modello originale usa il criterio comune `1e-8` su
+ammissibilità, stazionarietà e gap. Per SCIP verifica il punto primale
+e il bound duale pubblicato. Clarabel usa tolleranze interne `1e-10`
+per raggiungere il criterio nelle unità originali. Il tempo Pajarito
+della tabella principale proviene dalla misura precedente.
+[Selezione del simplesso](algorithms/simplex.md#which-engine-runs)
 
 ### Vittorie confermate sulle istanze pubbliche
 

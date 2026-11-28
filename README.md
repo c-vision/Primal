@@ -352,7 +352,7 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **18 verified wins across 49 public instances**. The
+The table covers **20 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
 
@@ -375,7 +375,9 @@ that reached the same verified objective or infeasibility verdict.
 | port_12_9_3_b_1 | CBLIB | SOC + EXP + PSD + int | 91 x 170 | **0.003490** | 6.600786 (Pajarito) | -0.0347049507 |
 | clsq_random_32_2_a | CBLIB | PSD + int | 33 x 979 | **0.002406** | 11.626202 (Pajarito) | 7.1485454105 |
 | HS21 | Maros-Meszaros | QP | 2 x 1 | **0.000031** | 0.000041 (Clarabel) | 0.0400007 |
+| afiro | Netlib | LP | 32 x 27 | **0.000084** | 0.000093 (Clarabel) | -464.75314286 |
 | infeas_clean_10_10_1 | CBLIB | SDP | 55 x 10 | **0.000010** | 0.003661 (Clarabel) | Infeasible |
+| infeas_clean_10_10_3 | CBLIB | SDP | 55 x 10 | **0.000010** | 0.003182 (Clarabel) | Infeasible |
 
 Primal timings cover `PRIMAL_optimize` on one thread, excluding file
 reading. The benchmark report gives dates, tolerances, protocols and the
@@ -391,6 +393,8 @@ median from 10.175 ms to 0.572 ms at the same accuracy criterion.
 Clarabel takes 0.463 ms. [Maros–Mészáros `CVXQP1_S` comparison](BENCHMARKS.md#verifica-cvxqp1_s-del-2026-11-28)
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
+[Netlib `afiro` comparison](BENCHMARKS.md#verifica-netlib-afiro-del-2026-11-28) ·
+[CBLIB infeasibility certificate](BENCHMARKS.md#verifica-cblib-infeas_clean_10_10_3-del-2026-11-28) ·
 [EXP and SDP comparison](BENCHMARKS.md#verifica-exp-e-sdp-del-2026-11-28) ·
 [SDPLIB `qap5` comparison](BENCHMARKS.md#verifica-sdplib-qap5-del-2026-11-28) ·
 [SDPLIB `truss1` comparison](BENCHMARKS.md#verifica-sdplib-truss1-del-2026-11-28) ·

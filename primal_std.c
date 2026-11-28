@@ -483,7 +483,11 @@ static int solve_std_routed_impl(const int *Aptr, const int *Arow, const double 
         }
     }
     int st = 3;
-    if (!getenv("GMB_SIMPLEX_TABLEAU")) {
+    /* For small automatic LP solves, the two-phase tableau can finish
+     * before a dense crash has found a basis. */
+    int tiny = t->optimizer == PRIMAL_OPTIMIZER_FREE && m <= 64 && n <= 64 &&
+               (double)m * n <= 2.0e3;
+    if (!tiny && !getenv("GMB_SIMPLEX_TABLEAU")) {
         int *bas = (int *)malloc((size_t)(m > 0 ? m : 1) * sizeof(int));
         if (bas && simplex_crash_basis(dA, m, n, bas)) {
             st = simplex_revised_solve_std(dA, m, n, b, c, bas,
