@@ -1282,12 +1282,16 @@ done:
 /* Dual of min s*c'x with A_i x - X[p,q] = b_i and X PSD. The
  * original scalar coefficients are the entries of symmetric matrices. */
 static int sdp_affine_dual_solve(PRIMALtask_t t, int s) {
-    int nr = t->numcon, nx = t->numvar;
-    if (t->numbarvar != 1 || t->barDim[0] > 64 || nr < 512 || nx > nr / 8)
-        return 0;
-    SdpAffineRow *rows = sdp_affine_rows(t, 0);
+    int nr = t->numcon, nx = t->numvar, nb = t->numbarvar;
+    int scaled = nb == 2;
+    if (scaled) {
+        if (t->barDim[0] > 16 || t->barDim[1] > 16 || nx > 32 || nx > nr/2 ||
+            getenv("GMB_NO_SDP_SCALED_DUAL") || getenv("GMB_SDP_DENSE") || getenv("GMB_SDP_SPARSE"))
+            return 0;
+    } else if (nb != 1 || t->barDim[0] > 64 || nr < 512 || nx > nr/8) return 0;
+    SdpAffineRow *rows = sdp_affine_rows(t, scaled);
     if (!rows) return 0;
-    int d = t->barDim[0], solved = 0;
+    int solved = 0;
     PRIMALtask_t sh = NULL;
     int *p = malloc((size_t)nr * sizeof(*p));
     int *q = malloc((size_t)nr * sizeof(*q));
@@ -1296,40 +1300,47 @@ static int sdp_affine_dual_solve(PRIMALtask_t t, int s) {
     if (!p || !q || !v || !x ||
         PRIMAL_maketask(t->env, nx, 0, &sh) != PRIMAL_RES_OK ||
         PRIMAL_appendcons(sh, nx) != PRIMAL_RES_OK ||
-        PRIMAL_appendbarvars(sh, 1, &d) != PRIMAL_RES_OK ||
+        PRIMAL_appendbarvars(sh, nb, t->barDim) != PRIMAL_RES_OK ||
         PRIMAL_putobjsense(sh, PRIMAL_OBJECTIVE_SENSE_MAXIMIZE) != PRIMAL_RES_OK)
         goto done;
     param_copy(sh, t);
     sh->tol_near_rel = 1.0;
+    if (scaled && iter_cap(sh->max_iter_intpnt) > 40) sh->max_iter_intpnt = 40;
     const double one = 1.0;
     for (int j = 0; j < nx; j++) {
         const Col *col = &t->cols[j];
         if (col->nz == 0 || col->nz > nr || !isfinite(t->c[j])) goto done;
-        for (int k = 0; k < col->nz; k++) {
-            const SdpAffineRow *a = &rows[col->sub[k]];
-            if (!isfinite(col->val[k])) goto done;
-            p[k] = a->p;
-            q[k] = a->q;
-            v[k] = col->val[k];
+        for (int b = 0; b < nb; b++) {
+            int nz = 0, m;
+            for (int k = 0; k < col->nz; k++) {
+                const SdpAffineRow *a = &rows[col->sub[k]];
+                if (a->block != b) continue;
+                if (!isfinite(col->val[k])) goto done;
+                p[nz] = a->p;
+                q[nz] = a->q;
+                v[nz++] = scaled ? (col->val[k]*a->left)*a->right : col->val[k];
+            }
+            if (nz &&
+                (PRIMAL_appendsparsesymmat(sh,t->barDim[b],nz,p,q,v,&m) != PRIMAL_RES_OK ||
+                 PRIMAL_putbaraij(sh,j,b,1,&m,&one) != PRIMAL_RES_OK)) goto done;
         }
-        int m;
         double rhs = s * t->c[j];
-        if (PRIMAL_appendsparsesymmat(sh, d, col->nz, p, q, v, &m) != PRIMAL_RES_OK ||
-            PRIMAL_putbaraij(sh, j, 0, 1, &m, &one) != PRIMAL_RES_OK ||
-            PRIMAL_putconbound(sh, j, PRIMAL_BK_FX, rhs, rhs) != PRIMAL_RES_OK)
+        if (PRIMAL_putconbound(sh,j,PRIMAL_BK_FX,rhs,rhs) != PRIMAL_RES_OK)
             goto done;
     }
-    int nz = 0, m;
-    for (int i = 0; i < nr; i++) {
-        if (t->blc[i] == 0.0) continue;
-        p[nz] = rows[i].p;
-        q[nz] = rows[i].q;
-        v[nz++] = t->blc[i];
+    for (int b = 0; b < nb; b++) {
+        int nz = 0, m;
+        for (int i = 0; i < nr; i++) {
+            const SdpAffineRow *a = &rows[i];
+            if (a->block != b || t->blc[i] == 0.0) continue;
+            p[nz] = a->p;
+            q[nz] = a->q;
+            v[nz++] = scaled ? (t->blc[i]*a->left)*a->right : t->blc[i];
+        }
+        if (nz &&
+            (PRIMAL_appendsparsesymmat(sh,t->barDim[b],nz,p,q,v,&m) != PRIMAL_RES_OK ||
+             PRIMAL_putbarcj(sh,b,1,&m,&one) != PRIMAL_RES_OK)) goto done;
     }
-    if (nz > 0 &&
-        (PRIMAL_appendsparsesymmat(sh, d, nz, p, q, v, &m) != PRIMAL_RES_OK ||
-         PRIMAL_putbarcj(sh, 0, 1, &m, &one) != PRIMAL_RES_OK))
-        goto done;
     if (opt_prepare(sh) != PRIMAL_RES_OK ||
         optimize_sdp_ipm_impl(sh, -1) != PRIMAL_RES_OK ||
         !sh->has_sol || sh->solsta != PRIMAL_SOL_STA_OPTIMAL)
@@ -1339,8 +1350,10 @@ static int sdp_affine_dual_solve(PRIMALtask_t t, int s) {
     /* Each off-diagonal entry contributes twice to the trace product. */
     for (int i = 0; i < nr; i++) {
         const SdpAffineRow *a = &rows[i];
-        y[i] = -s * (a->p == a->q ? 1.0 : 2.0) *
-               sh->barx[0][(size_t)a->p * d + a->q];
+        int d = t->barDim[a->block];
+        double z = sh->barx[a->block][(size_t)a->p*d+a->q];
+        if (scaled) z = (z*a->left)*a->right;
+        y[i] = -s * (a->p == a->q ? 1.0 : 2.0) * z;
     }
     const SdpAffinePoint point = {x, y, y + nr, sh->barx, sh->barsj};
     solved = sdp_affine_lift(t, s, rows, &point);
@@ -1348,7 +1361,8 @@ done:
     PRIMAL_deletetask(&sh);
     free(rows);
     free(p); free(q); free(v); free(x);
-    if (solved) tlog(t, "optimal solution found (dual affine SDP)\n");
+    if (solved) tlog(t, scaled ? "optimal solution found (equilibrated dual affine SDP)\n"
+                              : "optimal solution found (dual affine SDP)\n");
     return solved;
 }
 

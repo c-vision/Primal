@@ -32,8 +32,9 @@ solves report feasible incumbents and optimality status.
 - **SDP** — Nesterov–Todd interior point on PSD blocks. For a single block
   with fixed diagonal and compatible objective signs, Primal constructs
   the primal and dual solution directly. It can also dualize an affine
-  matrix inequality to remove entrywise linking rows and detect
-  infeasibility from exact zero diagonal constraints in presolve.
+  matrix inequality to remove entrywise linking rows. For two small,
+  imbalanced PSD blocks, it equilibrates the blocks before dualizing.
+  Presolve can detect infeasibility from exact zero diagonal constraints.
   Specialized log-det barriers solve free-diagonal and small affine SDPs
   in the original scalar coordinates. For some graph theta problems,
   an independent set and a clique partition certify the optimum directly.
@@ -377,6 +378,11 @@ Primal timings cover `PRIMAL_optimize` on one thread, excluding file
 reading. The benchmark report gives dates, tolerances, protocols and the
 complete results for all 49 public instances, including reference solver
 statuses and unresolved cases.
+
+On SDPLIB `control1`, equilibration and dualization cut Primal's solve
+time from 57.44 ms to 3.95 ms at the common `1e-8` accuracy criterion.
+Clarabel takes 3.36 ms. [SDPLIB `control1` comparison](BENCHMARKS.md#verifica-sdplib-control1-del-2026-11-28)
+
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
 [EXP and SDP comparison](BENCHMARKS.md#verifica-exp-e-sdp-del-2026-11-28) ·
 [SDPLIB `qap5` comparison](BENCHMARKS.md#verifica-sdplib-qap5-del-2026-11-28) ·

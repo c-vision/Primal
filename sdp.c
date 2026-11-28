@@ -2475,9 +2475,13 @@ static int sdp_ipm_run(int secant, int m, int n, const SdpSpData *S, const doubl
          * share the same primal-dual point, so computing it once saves a whole
          * second set of Jacobi eigen-solves (six per block) per iteration. */
         for (int j = 0; j < nb; j++) { int d = dims[j];
-            sym_fun(d, Xbar[j], 0, t1); mmul(d, t1, Sbar[j], t2); mmul(d, t2, t1, t3);
+            /* Keep all functions of X consecutive so they share its spectrum. */
+            sym_fun(d, Xbar[j], 0, t1);
+            sym_fun(d, Xbar[j], 2, Xi + (size_t)j * dmax2);
+            sym_fun(d, Xbar[j], 1, symX + (size_t)j * dmax2);
+            mmul(d, t1, Sbar[j], t2); mmul(d, t2, t1, t3);
             sym_fun(d, t3, 1, t2); mmul(d, t1, t2, t3); mmul(d, t3, t1, Ws + j * dmax2);
-            sym_fun(d, Ws + j * dmax2, 2, Wi + j * dmax2); sym_fun(d, Xbar[j], 2, Xi + j * dmax2); }
+            sym_fun(d, Ws + j * dmax2, 2, Wi + j * dmax2); }
         for (int j = 0; j < nb; j++) for (int q = S->bp[j]; q < S->bp[j + 1]; q++) { int d = dims[j];
             const double *Wj = Ws + j * dmax2; mmul(d, Wj, S->bv[q], t1); mmul(d, t1, Wj, MTQ(q)); }
         for (int pass = 0; pass < 2; pass++) {
@@ -3117,8 +3121,8 @@ redo_dir:
 #ifdef SDP_IPM_CORRECTED
                 if (ecorr) expcone_pexp_corrections(nep, ekind, ez, Des, Dez, ecorr);
 #endif
-                for (int j = 0; j < nb; j++) { sym_fun(dims[j], Xbar[j], 1, symX + (size_t)j*dmax2);
-                                               sym_fun(dims[j], Sbar[j], 1, symS + (size_t)j*dmax2); }
+                for (int j = 0; j < nb; j++)
+                    sym_fun(dims[j], Sbar[j], 1, symS + (size_t)j*dmax2);
                 double ap = 1.0, ad = 1.0;
                 for (int i = 0; i < n; i++) { if (dx[i] < 0) { double t = -xs[i] / dx[i]; if (t < ap) ap = t; } if (ds[i] < 0) { double t = -ss[i] / ds[i]; if (t < ad) ad = t; } }
                 for (int j = 0; j < nb; j++) { int d = dims[j];

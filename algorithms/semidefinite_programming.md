@@ -405,8 +405,51 @@ $\langle A_1,Z\rangle=1$ and $\langle B,Z\rangle=12/5$. The link for the
 off-diagonal entry has multiplier $-4/5$ in minimization. Test `T320`
 checks the same model in both objective senses.
 
+### Two blocks with different coordinate scales
+
+With multiple affine PSD blocks, give each block $b$ its own matrices
+$A_{bj}$ and $B_b$ and use one dual matrix $Z_b$ per block. Stationarity
+now sums over blocks, so the dual still has one equality per free scalar:
+
+$$
+\max_{Z_b\succeq0}\ \sum_b \langle B_b,Z_b\rangle
+\qquad
+\text{subject to}\quad \sum_b \langle A_{bj},Z_b\rangle=\bar c_j
+\quad (j=1,\dots,n).
+$$
+
+If the matrix entries have different scales, choose a positive diagonal
+matrix $D_b$ for each block and replace $A_{bj}$ and $B_b$ by
+$D_b A_{bj} D_b$ and $D_b B_b D_b$. Congruence preserves positive
+semidefiniteness because $v^\top D_b X_b D_b v=(D_b v)^\top X_b(D_b v)$
+and $D_b$ is invertible. Solve for $\widehat Z_b$ in the scaled dual.
+The trace identity
+
+$$
+\langle D_b A_{bj} D_b,\widehat Z_b\rangle
+=\langle A_{bj},D_b\widehat Z_b D_b\rangle
+$$
+
+gives the original dual $Z_b=D_b\widehat Z_b D_b$ without changing
+the equality multipliers that recover $x$. Rebuilding
+$X_b=\sum_j x_j A_{bj}-B_b$ directly also avoids amplifying slack
+residuals through the inverse congruence.
+
+Primal tries this scaled dual when there are two blocks of order at
+most 16, with at most 32 free scalars and at least two complete
+entrywise links per scalar. For coordinate $p$, it sets
+$(D_b)_{pp}=1/\sqrt{m_{bp}}$, where $m_{bp}$ is the largest absolute
+entry involving $p$ across the block's data matrices. The route requires
+at least a factor of 64 between the largest and smallest coordinate
+magnitudes in one block. It tries up to 40 iterations within the task's
+iteration limit. On SDPLIB `control1` the blocks have orders 10 and 5,
+so this replaces $55+15=70$ linking rows with 21 dual equalities.
+Test `T341` uses a smaller pair of blocks with a shared scalar and
+checks the original solution and the route selection.
+[Measured solve](../BENCHMARKS.md#verifica-sdplib-control1-del-2026-11-28)
+
 The lift rebuilds $X$ from the original equalities and checks those rows,
-both PSD blocks, scalar stationarity and the objective gap against the
+the primal and dual PSD blocks, scalar stationarity and the objective gap against the
 task tolerances. If the reconstructed pair fails a check, the dispatcher
 continues with the existing SDP routes.
 [`sdp_affine_dual_solve` and `sdp_affine_lift`](../primal_sdptask.c)

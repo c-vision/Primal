@@ -590,7 +590,7 @@ di tempo, contro il riferimento −1296.12.
 
 Le righe `port_*`, `expdesign_D_*` e `kpart_diw.15.4.29` riportano
 gli esiti, gli obiettivi e i tempi delle verifiche del 25 novembre.
-Per `infeas_clean_*`, `weak_clean_10_10_3`, `control1` e `hinf1`, le
+Per `infeas_clean_*`, `weak_clean_10_10_3` e `hinf1`, le
 colonne Primal e Clarabel riportano i risultati del 25 novembre.
 Per `PRIMAL1`, le colonne Primal, Clarabel e SCS riportano il confronto
 del 26 novembre. Le righe `clsq_random_32_2_a`, `rt_2x4_3bars` e
@@ -598,7 +598,7 @@ del 26 novembre. Le righe `clsq_random_32_2_a`, `rt_2x4_3bars` e
 aggiorna i tempi di Primal su otto istanze e i riferimenti indicati nella
 relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 27 novembre.
 Le colonne Primal, Clarabel e SCS di `gp_dave_1`, `theta1`, `qap5` e `truss1`
-sono del 28 novembre.
+sono del 28 novembre, come le misure Primal e Clarabel di `control1`.
 Le righe `ex1223a` e `HS21` usano anche i confronti ripetuti riportati
 più sotto. Le colonne Primal e Clarabel di `beck751` e `rijc781`
 sono del 28 novembre. Il confronto tra Primal, Clarabel e SCS
@@ -611,6 +611,7 @@ Il trattino nella colonna Pajarito indica che manca un tempo valido per lo stess
 [Portafogli](#verifica-cblib-portafogli-del-2026-11-25) ·
 [Inammissibilità SDP](#inammissibilità-sdp-cblib) ·
 [SDPLIB control1 e hinf1](#verifica-sdplib-control1-e-hinf1-del-2026-11-25) ·
+[Nuovo confronto control1](#verifica-sdplib-control1-del-2026-11-28) ·
 [PRIMAL1](#verifica-primal1-del-2026-11-26) ·
 [Selezione binaria con PSD](#verifica-cblib-selezione-binaria-con-psd-del-2026-11-26)
 
@@ -658,7 +659,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | infeas_clean_10_10_1 | cblib | sdp-infeas | 55 x 10 | **0.000010** (`PRIM_INFEAS`) | N/A | 0.003661 (`PrimalInfeasible`) | >60s | N/A | fail (SLOW_PROGRESS) | infeasible |
 | infeas_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | 0.000009 (`PRIM_INFEAS`) | N/A | 0.003072 (`AlmostPrimalInfeasible`) | 5.4682 | N/A | fail (SLOW_PROGRESS) | infeasible |
 | weak_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | 0.000010 (`PRIM_INFEAS`) | N/A | 0.007492 (`AlmostSolved`) | >60s | N/A | fail (SLOW_PROGRESS) | infeasible |
-| control1 | sdplib | sdp | 21 x 70 | 0.055899 (`OPTIMAL`) | N/A | **0.003418** | >60s | N/A | 0.0039 | 17.7846267272 |
+| control1 | sdplib | sdp | 21 x 70 | 0.003946 (`OPTIMAL`) | N/A | **0.003361** | >60s | N/A | 0.0039 | 17.7846267648 |
 | hinf1 | sdplib | sdp | 13 x 41 | 0.001729 (`OPTIMAL`) | N/A | 0.001320 ✗ | 0.1340 ✗ | N/A | 0.0029 ✗ | 2.0326007779 |
 | theta1 | sdplib | sdp | 104 x 1275 | **0.001077** | N/A | 0.507051 ✗ | 0.043496 | N/A | 0.2877 | 23 |
 | truss1 | sdplib | sdp | 6 x 19 | **0.000029** | N/A | 0.000132 | 0.000286 | N/A | 0.0026 | -8.9999963153 |
@@ -1029,6 +1030,29 @@ escludono la costruzione del solver.
 
 I tre solver dichiarano l'ottimo in tutte le prove, con scarto scalato
 degli obiettivi entro `4.22e-9` rispetto a Primal.
+
+### Verifica SDPLIB control1 del 2026-11-28
+
+Il duale equilibrato riduce il sistema da 70 uguaglianze di collegamento
+a 21 equazioni, una per variabile scalare. Primal ricostruisce i blocchi
+primali e duali e verifica le tolleranze nelle unità del modello originale.
+[Derivazione del duale](algorithms/semidefinite_programming.md#solving-an-affine-matrix-inequality-in-dual-form)
+
+| Solver | Mediana (ms) | Obiettivo primale | Massimo residuo ricalcolato | Gap relativo massimo |
+|---|---:|---:|---:|---:|
+| Primal `7ca2820` | 57.441 | 17.78462672722526 | 2.91e-11 | 8.74e-10 |
+| Primal | 3.946 | 17.78462676484463 | 2.91e-11 | 3.24e-9 |
+| Clarabel 0.11.1 | **3.361** | 17.78462672036038 | 2.14e-10 | 1.40e-11 |
+
+Mediane di 21 solve intercalati a un thread dopo un riscaldamento per
+solver. Primal è compilato con `-O2`, usa tolleranze `1e-8` e fattore
+near-optimal pari a 1. Clarabel usa tolleranze interne `1e-10` e
+decomposizione cordale disattivata. I tempi coprono `PRIMAL_optimize` e
+`solve()`. La lettura del CBF e la costruzione di Clarabel sono escluse.
+Il controllo indipendente usa il file SDPA originale e verifica i blocchi
+PSD, la stazionarietà, l'obiettivo e il gap per ogni prova con lo stesso
+criterio `1e-8`. I tempi di SCS e Hypatia nella tabella principale
+provengono dalle misure precedenti.
 
 ### Verifica SDPLIB control1 e hinf1 del 2026-11-25
 
