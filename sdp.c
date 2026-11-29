@@ -318,6 +318,30 @@ static void sym_fun(int d, const double *A, int kind, double *R) {
 static void mmul(int d, const double *A, const double *B, double *C) {
     for (int i = 0; i < d; i++) for (int j = 0; j < d; j++) { double s = 0.0; for (int k = 0; k < d; k++) s += A[i * d + k] * B[k * d + j]; C[i * d + j] = s; }
 }
+/* Keep each small PSD coefficient in row-major order. */
+typedef struct {
+    unsigned short row, col, pos;
+    double value;
+} SdpPsdTerm;
+
+static void psd_mul_coefficient(int d, const double *w, const SdpPsdTerm *coeff,
+                                size_t count, double *product) {
+    memset(product, 0, (size_t)d*d*sizeof(*product));
+    for (int i = 0; i < d; i++) {
+        const double *wr = w + (size_t)i*d;
+        double *out = product + (size_t)i*d;
+        for (size_t k = 0; k < count; k++)
+            out[coeff[k].col] += wr[coeff[k].row]*coeff[k].value;
+    }
+}
+
+static double psd_trace_coefficient(const double *x, const SdpPsdTerm *coeff,
+                                    size_t count) {
+    double sum = 0.0;
+    for (size_t k = 0; k < count; k++) sum += x[coeff[k].pos]*coeff[k].value;
+    return sum;
+}
+
 /* Smallest eigenvalue of a symmetric matrix -- the cone margin of a PSD block.
  * Copies first because dmat_eig_jacobi overwrites its argument: the callers feed
  * it the PUBLISHED Xbar/Sbar blocks, and a spectrally deformed block would be
@@ -2151,6 +2175,35 @@ static int sdp_ipm_run(int secant, int m, int n, const SdpSpData *S, const doubl
         for (int j = 0; j < nb; j++) for (int q = S->bp[j]; q < S->bp[j + 1]; q++) {
             Mto[q] = off; off += (size_t)dims[j] * dims[j]; } }
 #define MTQ(q) (Mt + Mto[(q)])   /* Mt of the q-th entry of the PSD block lists */
+    SdpPsdTerm *psd_terms = NULL;
+    size_t *term_offsets = NULL;
+    /* For small pure SDPs with two sparse coefficient blocks, reuse
+     * the original nonzero order in both the products and Schur traces. */
+    if (n == 0 && nsoc == 0 && nep == 0 && nb == 2 && m <= 64 && dmax <= 16 && mtsz) {
+        psd_terms = malloc(mtsz * sizeof(*psd_terms));
+        term_offsets = malloc(((size_t)S->bp[nb]+1) * sizeof(*term_offsets));
+        if (psd_terms && term_offsets) {
+            size_t pos = 0;
+            int symmetric = 1;
+            for (int b = 0; b < nb; b++) {
+                int d = dims[b];
+                for (int q = S->bp[b]; q < S->bp[b+1]; q++) {
+                    const double *a = S->bv[q];
+                    term_offsets[q] = pos;
+                    for (int i = 0; i < d; i++) for (int j = 0; j < d; j++) {
+                        if (!isfinite(a[i*d+j]) || a[i*d+j] != a[j*d+i]) symmetric = 0;
+                        if (a[i*d+j] != 0.0)
+                            psd_terms[pos++] = (SdpPsdTerm){i,j,i*d+j,a[i*d+j]};
+                    }
+                }
+            }
+            term_offsets[S->bp[nb]] = pos;
+            if (!symmetric || pos*2 > mtsz) { free(psd_terms); psd_terms = NULL; }
+        } else { free(psd_terms); psd_terms = NULL; }
+    }
+#define PSD_TRACE(d,x,q) (psd_terms ? \
+    psd_trace_coefficient((x), psd_terms+term_offsets[(q)], term_offsets[(q)+1]-term_offsets[(q)]) \
+    : trAB((d),(x),S->bv[(q)]))
     double *xs = (double *)malloc((size_t)(n > 0 ? n : 1) * sizeof(double));
     double *ss = (double *)malloc((size_t)(n > 0 ? n : 1) * sizeof(double));
     double *zsoc = (double *)malloc((size_t)(K > 0 ? K : 1) * sizeof(double));
@@ -2482,8 +2535,16 @@ static int sdp_ipm_run(int secant, int m, int n, const SdpSpData *S, const doubl
             mmul(d, t1, Sbar[j], t2); mmul(d, t2, t1, t3);
             sym_fun(d, t3, 1, t2); mmul(d, t1, t2, t3); mmul(d, t3, t1, Ws + j * dmax2);
             sym_fun(d, Ws + j * dmax2, 2, Wi + j * dmax2); }
-        for (int j = 0; j < nb; j++) for (int q = S->bp[j]; q < S->bp[j + 1]; q++) { int d = dims[j];
-            const double *Wj = Ws + j * dmax2; mmul(d, Wj, S->bv[q], t1); mmul(d, t1, Wj, MTQ(q)); }
+        for (int j = 0; j < nb; j++) {
+            int d = dims[j];
+            const double *Wj = Ws + j*dmax2;
+            for (int q = S->bp[j]; q < S->bp[j + 1]; q++) {
+                if (psd_terms) psd_mul_coefficient(d, Wj, psd_terms+term_offsets[q],
+                                                   term_offsets[q+1]-term_offsets[q], t1);
+                else mmul(d, Wj, S->bv[q], t1);
+                mmul(d, t1, Wj, MTQ(q));
+            }
+        }
         for (int pass = 0; pass < 2; pass++) {
             int aug_dx = 0;   /* dx already solved in the augmented system */
             /* ---- augmented KKT: [ Kpp  Esoc' ; Esoc  Theta_soc ] ----
@@ -2583,7 +2644,7 @@ redo_dir:
                     for (int j = 0; j < nb; j++)
                         for (int p = S->bp[j]; p < S->bp[j + 1]; p++) { int k = S->bi[p];
                             for (int q = S->bp[j]; q < S->bp[j + 1]; q++) { int l = S->bi[q];
-                                SPE(k, l, trAB(dims[j], MTQ(p), S->bv[q])); } }
+                                SPE(k, l, PSD_TRACE(dims[j], MTQ(p), q)); } }
                     /* SOC blocks: arrow-matrix cone equation */
                     for (int i = 0; i < nsoc; i++) { int kk = socdims[i];
                         const double *zi = Zsoc[i], *si = Ssoc[i];
@@ -2847,7 +2908,7 @@ redo_dir:
                         for (int p = S->kbp[k], q = S->kbp[l]; p < S->kbp[k + 1] && q < S->kbp[l + 1]; ) {
                             int jk = S->kbj[p], jl = S->kbj[q];
                             if (jk < jl) p++; else if (jl < jk) q++;
-                            else { s += trAB(dims[jk], MTQ(S->kbq[p]), S->bv[S->kbq[q]]); p++; q++; } }
+                            else { s += PSD_TRACE(dims[jk], MTQ(S->kbq[p]), S->kbq[q]); p++; q++; } }
                         Sys[(size_t)k * Nsys + l] = s;
                     }
                 }
@@ -3454,6 +3515,8 @@ done:
      * fallback when the cuts do not answer either. */
     if (fb_ok) *fb_ok = (status != 0 && fb_saved) ? 1 : 0;
     free(soff); free(Ws); free(Wi); free(Xi); free(symX); free(symS); free(t1); free(t2); free(t3); free(Mt); free(Mto);
+    free(psd_terms); free(term_offsets);
+#undef PSD_TRACE
 #undef MTQ
     free(xs); free(ss); free(zsoc); free(ssoc); free(Dzsoc); free(Dssoc);
     free(Az); free(As); free(rds); free(rcs); free(soc_e);

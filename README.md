@@ -352,7 +352,7 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **21 verified wins across 49 public instances**. The
+The table covers **22 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
 
@@ -364,6 +364,7 @@ that reached the same verified objective or infeasibility verdict.
 | gp_dave_1 | CBLIB | exp | 705 x 988 | **0.001684** | 0.006903 (Clarabel) | 5.5065265164 |
 | mcp100 | SDPLIB | SDP | 100 x 5050 | **0.058056** | 0.16674 (Clarabel) | 226.15735 |
 | theta1 | SDPLIB | SDP | 104 x 1275 | **0.001077** | 0.043496 (SCS) | 23 |
+| control1 | SDPLIB | SDP | 21 x 70 | **0.003227** | 0.003395 (Clarabel) | 17.7846267648 |
 | qap5 | SDPLIB | SDP | 136 x 351 | **0.001577** | 0.012461 (SCS) | -436 |
 | truss1 | SDPLIB | SDP | 6 x 19 | **0.000029** | 0.000132 (Clarabel) | -8.9999963153 |
 | LogExpCR-n20-m400 | CBLIB | exp | 2022 x 1603 | **0.003069** | 0.020650 (Clarabel) | 0.01648143805 |
@@ -385,12 +386,9 @@ reading. The benchmark report gives dates, tolerances, protocols and the
 complete results for all 49 public instances, including reference solver
 statuses and unresolved cases.
 
-On SDPLIB `control1`, equilibration and dualization cut Primal's solve
-time from 57.44 ms to 3.95 ms at the common `1e-8` accuracy criterion.
-Clarabel takes 3.36 ms. [SDPLIB `control1` comparison](BENCHMARKS.md#verifica-sdplib-control1-del-2026-11-28)
-
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
 [Maros–Mészáros `CVXQP1_S` comparison](BENCHMARKS.md#verifica-cvxqp1_s-del-2026-11-29) ·
+[SDPLIB `control1` comparison](BENCHMARKS.md#verifica-sdplib-control1-del-2026-11-29) ·
 [Netlib `afiro` comparison](BENCHMARKS.md#verifica-netlib-afiro-del-2026-11-28) ·
 [CBLIB infeasibility certificate](BENCHMARKS.md#verifica-cblib-infeas_clean_10_10_3-del-2026-11-28) ·
 [EXP and SDP comparison](BENCHMARKS.md#verifica-exp-e-sdp-del-2026-11-28) ·

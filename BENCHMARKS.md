@@ -598,7 +598,8 @@ del 26 novembre. Le righe `clsq_random_32_2_a`, `rt_2x4_3bars` e
 aggiorna i tempi di Primal su otto istanze e i riferimenti indicati nella
 relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 27 novembre.
 Le colonne Primal, Clarabel e SCS di `gp_dave_1`, `theta1`, `qap5` e `truss1`
-sono del 28 novembre, come le misure Primal e Clarabel di `control1`.
+sono del 28 novembre. Primal, Clarabel e Hypatia su `control1` sono del
+29 novembre.
 Per `CVXQP1_S`, i tempi di Primal, HiGHS, Clarabel e SCS sono del 29 novembre.
 Le misure aggiornate di `afiro` e quelle di Primal e Clarabel per
 `infeas_clean_10_10_3` sono del 28 novembre.
@@ -616,7 +617,7 @@ Il trattino nella colonna Pajarito indica che manca un tempo valido per lo stess
 [Certificato esatto CBLIB](#verifica-cblib-infeas_clean_10_10_3-del-2026-11-28) ·
 [Netlib afiro](#verifica-netlib-afiro-del-2026-11-28) ·
 [SDPLIB control1 e hinf1](#verifica-sdplib-control1-e-hinf1-del-2026-11-25) ·
-[Nuovo confronto control1](#verifica-sdplib-control1-del-2026-11-28) ·
+[Nuovo confronto control1](#verifica-sdplib-control1-del-2026-11-29) ·
 [PRIMAL1](#verifica-primal1-del-2026-11-26) ·
 [`CVXQP1_S`](#verifica-cvxqp1_s-del-2026-11-29) ·
 [Selezione binaria con PSD](#verifica-cblib-selezione-binaria-con-psd-del-2026-11-26)
@@ -665,7 +666,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | infeas_clean_10_10_1 | cblib | sdp-infeas | 55 x 10 | **0.000010** (`PRIM_INFEAS`) | N/A | 0.003661 (`PrimalInfeasible`) | >60s | N/A | fail (SLOW_PROGRESS) | infeasible |
 | infeas_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | **0.000010** (`PRIM_INFEAS`) | N/A | 0.003182 (`AlmostPrimalInfeasible`, certificato verificato) | 5.4682 | N/A | fail (SLOW_PROGRESS) | infeasible |
 | weak_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | 0.000010 (`PRIM_INFEAS`) | N/A | 0.007492 (`AlmostSolved`) | >60s | N/A | fail (SLOW_PROGRESS) | infeasible |
-| control1 | sdplib | sdp | 21 x 70 | 0.003946 (`OPTIMAL`) | N/A | **0.003361** | >60s | N/A | 0.0039 | 17.7846267648 |
+| control1 | sdplib | sdp | 21 x 70 | **0.003227** (`OPTIMAL`) | N/A | 0.003395 | >60s | N/A | 0.001447 ✗ (Hypatia) | 17.7846267648 |
 | hinf1 | sdplib | sdp | 13 x 41 | 0.001729 (`OPTIMAL`) | N/A | 0.001320 ✗ | 0.1340 ✗ | N/A | 0.0029 ✗ | 2.0326007779 |
 | theta1 | sdplib | sdp | 104 x 1275 | **0.001077** | N/A | 0.507051 ✗ | 0.043496 | N/A | 0.2877 | 23 |
 | truss1 | sdplib | sdp | 6 x 19 | **0.000029** | N/A | 0.000132 | 0.000286 | N/A | 0.0026 | -8.9999963153 |
@@ -1140,6 +1141,36 @@ escludono la costruzione del solver.
 
 I tre solver dichiarano l'ottimo in tutte le prove, con scarto scalato
 degli obiettivi entro `4.22e-9` rispetto a Primal.
+
+### Verifica SDPLIB control1 del 2026-11-29
+
+Primal conserva il duale equilibrato da 21 equazioni. Per formare il
+sistema di Schur, usa le sole entrate non nulle dei coefficienti PSD
+nei prodotti $W A_i$ e nelle tracce con $A_j$.
+[Prodotti e tracce con coefficienti sparsi](algorithms/semidefinite_programming.md#sparse-coefficients-in-the-schur-system)
+
+| Solver | Serie 1 (ms) | Serie 2 (ms) | Mediana delle serie (ms) | Residuo massimo | Gap relativo massimo |
+|---|---:|---:|---:|---:|---:|
+| Primal `22d85f2` | 4,173 | 4,035 | 4,104 | 2.91e-11 | 3.24e-9 |
+| Primal | **3,231** | **3,222** | **3,227** | 2.91e-11 | 3.24e-9 |
+| Clarabel 0.11.1 | 3,398 | 3,392 | 3,395 | 2.14e-10 | 1.39e-11 |
+
+Due serie da 21 solve intercalati a un thread. Primal (`-O2`) usa
+tolleranze `1e-8` e fattore near-optimal 1. Clarabel usa tolleranze interne
+`1e-10` e decomposizione cordale disattivata. I tempi escludono lettura e
+costruzione. Il controllo sul file SDPA originale verifica i blocchi
+PSD primali e duali, la stazionarietà e i due obiettivi. Primal dà
+`17.78462676484463` nelle due build. Clarabel dà `17.78462672036038`,
+con scarto scalato `1.22e-9` rispetto a Primal.
+
+Hypatia 0.11.0, misurato a parte sullo stesso SDPA in serie da 21
+prove, restituisce `Optimal` a `1e-8` e `1e-9` in 1,447 e
+1,533 ms. I residui originali sono rispettivamente `4.63e-7` e
+`1.86e-7`. A `1e-10` restituisce `NumericalFailure` in 3,053 ms,
+con residuo `4.01e-8`. Anche le due serie senza scaling escono dal
+criterio `1e-8`. La cella con ✗ conserva il suo tempo più basso
+assieme all'indicazione di accuratezza. Il tempo di SCS nella tabella
+principale proviene dalla rilevazione precedente.
 
 ### Verifica SDPLIB control1 del 2026-11-28
 

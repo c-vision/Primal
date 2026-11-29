@@ -189,6 +189,33 @@ Cholesky factorization of $A+I/\alpha-\varepsilon I$ for $A=X^{-1/2}\Delta XX^{-
 succeeds the step $\alpha$ is already feasible, and only if it fails does it compute
 $\lambda_{\min}$ (`min_eig_sign`). This shortcut is used on pure-PSD problems only.
 
+### Sparse coefficients in the Schur system
+
+For a PSD block of order $d$, write $M_k=W A_k W$. The Schur entry
+for two equality rows is $\langle M_k,A_\ell\rangle$. The scaling
+matrix $W$ can be dense even when most entries of $A_k$ are zero.
+PRIMAL stores the nonzero entries of the coefficient blocks once
+and uses them for the first product and for the Schur entries:
+
+$$
+(W A_k)_{ij}=\sum_{r:(A_k)_{rj}\ne0} W_{ir}(A_k)_{rj},
+\qquad
+\langle M_k,A_\ell\rangle
+=\sum_{(i,j):(A_\ell)_{ij}\ne0}(M_k)_{ij}(A_\ell)_{ij}.
+$$
+
+For example, when $A_\ell$ has a single off-diagonal pair of value $a$,
+its contribution is $a(M_k)_{ij}+a(M_k)_{ji}$. The implementation
+keeps both entries and the order of the nonzero terms. The first
+product costs $O(d\,\mathrm{nnz}(A_k))$ and a trace costs
+$O(\mathrm{nnz}(A_\ell))$. The second product with $W$ remains dense.
+
+`sdp_ipm_run` uses this path for pure SDPs with two blocks of order
+at most 16, at most 64 equality rows, and at most half of the stored
+coefficient entries nonzero. The dense products cover the other cases.
+On the compact dual of SDPLIB `control1`, the two blocks have densities
+of roughly 28% and 7%. [Measured solve](../BENCHMARKS.md#verifica-sdplib-control1-del-2026-11-29)
+
 ## Worked example: one predictor step by hand
 
 Take $\min\langle C,X\rangle$ s.t. $X_{11}=1$, $X_{22}=1$, $X\succeq0$ with

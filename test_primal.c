@@ -23505,38 +23505,43 @@ static void t341_capture_route(void *handle, const char *message) {
     if (strstr(message,"equilibrated dual affine SDP")) *(int *)handle = 1;
 }
 
-/* min x+2y subject to diag(a*(x-1),y-1/2) >= 0 and x+y >= 3.
- * The optimum has x=5/2, y=1/2. The x column touches both PSD blocks. */
+/* min x+2y with x+y >= 3 and a PSD block with diagonal
+ * (a*(x-1), y-1/2, 1) and off-diagonal X[0,1] = y-1/2.
+ * The optimum has x=5/2, y=1/2 and the x column touches both blocks. */
 static void test_t341(void) {
     for (int guard = 0; guard < 2; guard++) {
         cur_name = "T341 equilibrated dual with two affine PSD blocks";
         P p; pbegin(&p);
         PRIMALtask_t t = p.task;
         PRIMAL_appendvars(t,2);
-        PRIMAL_appendcons(t,4);
-        PRIMAL_appendbarvars(t,2,(int[]){2,1});
+        PRIMAL_appendcons(t,7);
+        PRIMAL_appendbarvars(t,2,(int[]){3,1});
         for (int j = 0; j < 2; j++) PRIMAL_putvarbound(t,j,PRIMAL_BK_FR,0.0,0.0);
         PRIMAL_putcj(t,0,1.0);
         PRIMAL_putcj(t,1,2.0);
         double a = guard ? 1.0 : 128.0;
-        const int coord[][2] = {{0,0},{1,0},{1,1},{0,0}};
-        const double rhs[] = {a,0.0,0.5,3.0};
-        for (int row = 0; row < 4; row++) {
-            int block = row == 3, sym;
-            double coef = row == 1 ? -0.5 : -1.0, one = 1.0;
-            PRIMAL_appendsparsesymmat(t,block ? 1 : 2,1,&coord[row][0],&coord[row][1],&coef,&sym);
+        const int coord[][2] = {{0,0},{1,0},{1,1},{2,0},{2,1},{2,2},{0,0}};
+        const double rhs[] = {a,0.5,0.5,0.0,0.0,-1.0,3.0};
+        for (int row = 0; row < 7; row++) {
+            int block = row == 6, sym;
+            double coef = coord[row][0] == coord[row][1] ? -1.0 : -0.5, one = 1.0;
+            PRIMAL_appendsparsesymmat(t,block ? 1 : 3,1,&coord[row][0],&coord[row][1],&coef,&sym);
             PRIMAL_putbaraij(t,row,block,1,&sym,&one);
             PRIMAL_putconbound(t,row,PRIMAL_BK_FX,rhs[row],rhs[row]);
         }
         PRIMAL_putaij(t,0,0,a);
+        PRIMAL_putaij(t,1,1,1.0);
         PRIMAL_putaij(t,2,1,1.0);
-        PRIMAL_putarow(t,3,2,(int[]){0,1},(double[]){1.0,1.0});
+        PRIMAL_putarow(t,6,2,(int[]){0,1},(double[]){1.0,1.0});
         int used = 0;
         PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
         PRIMAL_putdouparam(t,PRIMAL_DPAR_INTPNT_TOL_NEAR_REL,1.0);
         PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t341_capture_route);
         check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve original SDP");
         check(used == !guard,"dual route is used on the imbalanced blocks");
+        double x[2] = {0.0,0.0};
+        check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"original scalar point");
+        check(fabs(x[0]-2.5)<=1e-7 && fabs(x[1]-0.5)<=1e-7,"analytical scalar point");
         double obj = NAN, dual = NAN, pr = INFINITY, pb = INFINITY, dv = INFINITY, db = INFINITY;
         check_rc(PRIMAL_getsolutioninfo(t,PRIMAL_SOL_ITR,&obj,&pr,NULL,&pb,NULL,NULL,
                                        &dual,NULL,&dv,&db,NULL),PRIMAL_RES_OK,"original point and multipliers");
