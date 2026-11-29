@@ -675,7 +675,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | mcp100 | sdplib | sdp | 100 x 5050 | **0.058056** | N/A | 0.16674 | 0.851940 | N/A | 0.5324 | 226.157 |
 | HS21 | maros-meszaros | qp | 2 x 1 | **0.0000115** (`OPTIMAL`) | 0.000159 ✗ | 0.00002075 | 0.00005025 | 0.0073 | 0.0019 | 0.04 |
 | HS118 | maros-meszaros | qp | 15 x 17 | **0.000032** (`OPTIMAL`) | 0.000237 ✗ | 0.000078 | 0.000162 | 0.0094 | 0.0026 | 664.82045 |
-| QAFIRO | maros-meszaros | qp | 32 x 27 | 0.000579 | 0.000327 ✗ | **0.000136** | 0.000141 | 0.0042 | 0.0028 | -1.5907817939 |
+| QAFIRO | maros-meszaros | qp | 32 x 27 | **0.000106** (`OPTIMAL`) | 0.000339 ✗ | 0.000135 | 0.000141 | 0.0042 | 0.0028 | -1.5907817939 |
 | DUAL1 | maros-meszaros | qp | 85 x 1 | **0.000259** (`OPTIMAL`) | 0.001060 | 0.001791 | 0.000754 | 0.0784 | 0.0116 | 0.0350129657 |
 | PRIMAL1 | maros-meszaros | qp | 325 x 85 | **0.000311** (`OPTIMAL`) | 0.011438 | 0.002608 | 0.001170 | 0.9942 | 0.1304 | -0.0350129657 |
 | CVXQP1_S | maros-meszaros | qp | 100 x 50 | **0.000433** (`OPTIMAL`) | 0.000863 ✗ | 0.000456 | 0.001229 | 0.1125 | N/A | 11590.71812305 |
@@ -1096,6 +1096,27 @@ quelle di Clarabel 3,081 e 3,283 ms. Lettura del CBF, costruzione dei solver e v
 dei certificati sono fuori dai tempi. SCS non ha prodotto un
 certificato valido nel ricontrollo. Su `weak_clean_10_10_3` manca
 un verdetto comparabile da parte dei riferimenti.
+
+### Verifica QAFIRO del 2026-11-29
+
+Due serie intercalate da 21 misure su un thread, build `-O2`,
+con solve a partire dal modello Maros–Mészáros. I tempi escludono
+lettura e costruzione. Il riferimento verifica le condizioni KKT
+contro la matrice e i bound del file MAT originale a `1e-8`.
+
+| Solver | Prima serie (µs) | Seconda serie (µs) | Residuo massimo | Gap relativo massimo |
+|---|---:|---:|---:|---:|
+| Primal `94d4367` | 614 | 603 | 4.50e-13 | 3.78e-11 |
+| Primal, KKT sparso | **106** | **106** | 2.97e-13 | 8.46e-10 |
+| Clarabel 0.11.1 | 133.7 | 135.3 | 8.36e-15 | 2.31e-10 |
+| SCS 3.3.1 | 140.2 | 141.5 | 1.01e-12 | 9.51e-13 |
+| HiGHS ✗ | 335 | 343 | 2.55e-6 | 2.91e-5 |
+
+Lo scarto massimo dell'obiettivo di Primal dalla base, scalato
+per `1 + |obiettivo|`, è `1.06e-9`. Il calo di tempo è dell'83%
+rispetto alla base e del 21% rispetto al riferimento valido più
+rapido. `CVXQP1_S`, `PRIMAL1`, `DUAL1` e `HS118` confermano il
+risultato KKT delle misure precedenti. [KKT sparso per QP](algorithms/quadratic_programming.md#direct-factorization-of-the-sparse-kkt-system)
 
 ### Verifica Netlib afiro del 2026-11-28
 

@@ -393,6 +393,14 @@ static int small_qp_condensable(const int *Ap, const int *Ai, const double *Av,
     return extent >= 32 && entries >= 0.4 * extent * (extent + 1);
 }
 
+/* The sparse augmented KKT can pay off below the normal QP size
+ * threshold when its nonzero count is small, including the slacks. */
+static int small_qp_sparse_kkt(const int *Ap, const int *Qp, int m, int n) {
+    return n >= 48 && n <= 150 && m > 0 && m <= 150 &&
+           Ap[n] <= 10*m && Qp[n] <= 8*n &&
+           2.0*Qp[n] <= 0.3*n*(n+1);
+}
+
 /* Body of solve_std_routed: runs the engine named by method (0 tableau
  * simplex, 1 dense IPM, 2 sparse LP IPM, 3 sparse QP IPM, 4 dual simplex from
  * a crash basis) and returns its STD_* status. */
@@ -427,7 +435,8 @@ static int solve_std_routed_impl(const int *Aptr, const int *Arow, const double 
         if (Qptr && t->intpnt_max_cor < 0 &&
             t->optimizer != PRIMAL_OPTIMIZER_PRIMAL_SIMPLEX &&
             t->optimizer != PRIMAL_OPTIMIZER_DUAL_SIMPLEX &&
-            small_qp_condensable(Aptr, Arow, Aval, Qptr, Qrow, Qval, m, n)) {
+            (small_qp_sparse_kkt(Aptr, Qptr, m, n) ||
+             small_qp_condensable(Aptr, Arow, Aval, Qptr, Qrow, Qval, m, n))) {
             int st = ipm_solve_qp_csc(Aptr, Arow, Aval, Qptr, Qrow, Qval, m, n, b, c,
                                      t->tol_qo_gap, t->tol_qo_pfeas, t->tol_qo_dfeas,
                                      iter_cap(t->max_iter_intpnt), xt, ystd, zst, x0, y0);

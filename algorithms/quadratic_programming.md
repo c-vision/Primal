@@ -349,13 +349,16 @@ working set cannot supply a verified point.
   instead (`solve_std_routed_impl`, method 3);
 - the **dense engine** `ipm_solve_std` otherwise (method 1).
 
-Inside the dense route, `small_qp_condensable` (`primal_std.c`, since `6aecdf2`) is
-tested first when the corrector count is left at its default and no simplex
-optimizer was selected: for $n\le150$, $m>0$, $d=n-m\ge32$, with each private
-slack as above and a dense structural Hessian (extent $\ge32$, at least 80% of its
-lower triangle nonzero), the model is first solved by the sparse engine (which
-then condenses it). If that run does not converge the dense engine runs. The
-simplex is never used for a QP.
+Inside the dense route, the solver can try the sparse engine first when the
+corrector count has its default value and the caller selected no simplex
+optimizer. `small_qp_sparse_kkt` admits standard forms with 48 to 150 columns and
+at most 150 rows when $A$ has at most $10m$ entries and $Q$ has at most $8n$
+entries and at most 30% density in its stored triangle. A small Hessian block
+can leave enough sparsity in the augmented system for this to pay off, as on
+`QAFIRO`. `small_qp_condensable` handles the private-slack pattern described above
+for $n\le150$ and $d=n-m\ge32$, with a Hessian block of extent at least 32 and at
+least 80% density in its lower triangle. If neither test applies or the sparse
+attempt stalls, the dense engine solves the QP.
 
 Other details: the dense engine can eliminate zero-Hessian columns with at most
 one equality entry before factoring (`qp_kkt_reduce`, for $n\ge16$ and a quadratic

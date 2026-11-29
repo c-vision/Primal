@@ -354,7 +354,7 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **25 verified wins across 49 public instances**. The
+The table covers **26 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
 
@@ -379,6 +379,7 @@ that reached the same verified objective or infeasibility verdict.
 | clsq_random_32_2_a | CBLIB | PSD + int | 33 x 979 | **0.002406** | 11.626202 (Pajarito) | 7.1485454105 |
 | HS21 | Maros-Meszaros | QP | 2 x 1 | **0.0000115** | 0.00002075 (Clarabel) | 0.04 |
 | HS118 | Maros-Meszaros | QP | 15 x 17 | **0.000032** | 0.000078 (Clarabel) | 664.82045 |
+| QAFIRO | Maros-Meszaros | QP | 32 x 27 | **0.000106** | 0.000135 (Clarabel) | -1.5907817939 |
 | CVXQP1_S | Maros-Meszaros | QP | 100 x 50 | **0.000433** | 0.000456 (Clarabel) | 11590.71812305 |
 | PRIMAL1 | Maros-Meszaros | QP | 325 x 85 | **0.000311** | 0.001170 (SCS) | -0.0350129657 |
 | DUAL1 | Maros-Meszaros | QP | 85 x 1 | **0.000259** | 0.000754 (SCS) | 0.0350129657 |
@@ -392,6 +393,7 @@ complete results for all 49 public instances, including reference solver
 statuses and unresolved cases.
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
+[Maros–Mészáros `QAFIRO` comparison](BENCHMARKS.md#verifica-qafiro-del-2026-11-29) ·
 [Maros–Mészáros small diagonal QP comparison](BENCHMARKS.md#verifica-hs118-del-2026-11-29) ·
 [Maros–Mészáros `PRIMAL1` and `DUAL1` comparison](BENCHMARKS.md#verifica-primal1-e-dual1-del-2026-11-29) ·
 [Maros–Mészáros `CVXQP1_S` comparison](BENCHMARKS.md#verifica-cvxqp1_s-del-2026-11-29) ·

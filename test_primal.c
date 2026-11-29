@@ -23554,14 +23554,13 @@ static void test_t341(void) {
 
 /* Independent pairs force both equality and upper-bound multipliers in
  * a QP large enough for the sparse engine, with off-diagonal Hessian entries. */
-static void test_t342(void) {
-    cur_name = "T342 direct sparse QP with equalities and bounds";
-    enum { PAIRS = 80, VARS = 2*PAIRS };
+static void t342_sparse_qp(int pairs) {
+    int vars = 2*pairs;
     P p; pbegin(&p);
     PRIMALtask_t t = p.task;
-    PRIMAL_appendvars(t, VARS);
-    PRIMAL_appendcons(t, PAIRS);
-    for (int i = 0; i < PAIRS; i++) {
+    PRIMAL_appendvars(t, vars);
+    PRIMAL_appendcons(t, pairs);
+    for (int i = 0; i < pairs; i++) {
         int j = 2*i;
         PRIMAL_putvarbound(t, j, i%2 ? PRIMAL_BK_RA : PRIMAL_BK_LO, 0.0, 0.6);
         PRIMAL_putvarbound(t, j+1, PRIMAL_BK_LO, 0.0, 0.0);
@@ -23572,12 +23571,13 @@ static void test_t342(void) {
         PRIMAL_putqobjij(t, j+1, j+1, 2.0);
     }
     check_rc(PRIMAL_optimize(t), PRIMAL_RES_OK, "solve sparse QP");
-    double x[VARS] = {0}, y[PAIRS] = {0}, upper[VARS] = {0};
+    double x[vars], y[pairs], upper[vars];
+    memset(x,0,sizeof(x)); memset(y,0,sizeof(y)); memset(upper,0,sizeof(upper));
     check_rc(PRIMAL_getxx(t, PRIMAL_SOL_ITR, x), PRIMAL_RES_OK, "primal variables");
     check_rc(PRIMAL_gety(t, PRIMAL_SOL_ITR, y), PRIMAL_RES_OK, "equality multipliers");
     check_rc(PRIMAL_getsux(t, PRIMAL_SOL_ITR, upper), PRIMAL_RES_OK, "bound multipliers");
     double xerr = 0.0, yerr = 0.0, uerr = 0.0;
-    for (int i = 0; i < PAIRS; i++) {
+    for (int i = 0; i < pairs; i++) {
         double first = i%2 ? 0.6 : 0.75;
         xerr = fmax(xerr, fabs(x[2*i]-first));
         xerr = fmax(xerr, fabs(x[2*i+1]-(1.0-first)));
@@ -23590,10 +23590,16 @@ static void test_t342(void) {
     check_rc(PRIMAL_getsolutioninfo(t, PRIMAL_SOL_ITR, &obj, &pr, &pv, NULL, NULL, NULL,
                                    &dual, &dr, &dv, NULL, NULL),
              PRIMAL_RES_OK, "original solution metrics");
-    check(fabs(obj-35.9) <= 1e-7 && fabs(obj-dual) <= 1e-8*(1.0+fabs(obj)+fabs(dual)),
+    check(fabs(obj-35.9*(pairs/80.0)) <= 1e-7 && fabs(obj-dual) <= 1e-8*(1.0+fabs(obj)+fabs(dual)),
           "analytical objective and duality gap");
     check(fmax(fmax(pr,pv),fmax(dr,dv)) <= 1e-8, "primal and dual residuals");
     pend(&p);
+}
+
+static void test_t342(void) {
+    cur_name = "T342 direct sparse QP with equalities and bounds";
+    t342_sparse_qp(80);
+    t342_sparse_qp(20);
 }
 
 /* The QP compacts the inequality and bound slacks around the equality.
