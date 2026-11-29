@@ -55,6 +55,7 @@
 #include "linalg.h"
 #include "ipm.h"
 #include "presolve.h"
+#include "stdform.h"
 #include "scaling.h"
 #include "socp.h"
 #include "conic_matrix.h"
@@ -23590,8 +23591,39 @@ static void test_t342(void) {
     pend(&p);
 }
 
+/* The QP compacts the inequality and bound slacks around the equality.
+ * LP keeps its row-aligned slots for the simplex slack basis. */
+static void test_t343(void) {
+    cur_name = "T343 compact QP standard-form slacks";
+    const int col[] = {0,1,3}, row[] = {0,0,1};
+    const double values[] = {1.0,1.0,1.0}, cost[] = {0.0,0.0};
+    const double lo[] = {0.0,0.0}, up[] = {2.0,INFINITY};
+    const double low[] = {1.0,-INFINITY}, high[] = {1.0,0.75};
+    const int diag[] = {0,1};
+    const double quadratic[] = {1.0,2.0};
+    for (int qp = 0; qp <= 1; qp++) {
+        StdForm *sf = stdform_build(2, 2, cost, diag, diag, quadratic, 2*qp,
+                                     lo, up, low, high, col, row, values);
+        check(sf != NULL, "mixed equality and inequality standard form");
+        if (!sf) continue;
+        int slack = 3-qp;
+        check(sf->m == 3 && sf->n == 5-qp, "one fewer column for the QP equality");
+        if (sf->n == 5-qp) {
+            check(sf->cols[slack].kind == SFCK_SLACK && sf->cols[slack].idx == 1 &&
+                  sf->cols[slack+1].kind == SFCK_SLACK && sf->cols[slack+1].idx == 2,
+                  "both slacks retain their row mapping");
+            check(sf->Aptr[slack+1]-sf->Aptr[slack] == 1 &&
+                  sf->Arow[sf->Aptr[slack]] == 1 &&
+                  sf->Aptr[slack+2]-sf->Aptr[slack+1] == 1 &&
+                  sf->Arow[sf->Aptr[slack+1]] == 2, "only the two real slack columns are populated");
+        }
+        stdform_free(sf);
+    }
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t343();
     test_t342();
     test_t341();
     test_t340();

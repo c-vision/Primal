@@ -265,7 +265,9 @@ StdForm *stdform_build(int nvar, int ncon,
             for (int t = 0; t < sf->vars[j].ncols; t++) \
                 if (tri_add(&ta, (rr), sf->vars[j].col[t], csr_v[kk] * sf->vars[j].tau[t] * (sg))) goto a_fail; \
         } } while (0)
-    int r = 0;
+    /* LP keeps the row-aligned slots used by the simplex slack start.
+     * For QP, allocate a column only for a slack that actually exists. */
+    int r = 0, slack_col = nstruct;
     for (int i = 0; i < ncon; i++) {
         int flo = is_fin(lc3[i]), fup = is_fin(uc3[i]);
         if (!flo && !fup) continue;
@@ -273,28 +275,33 @@ StdForm *stdform_build(int nvar, int ncon,
             double br = lc3[i]; double sg = br < 0.0 ? -1.0 : 1.0; sf->b[r] = sg * br;
             EMIT_SCATTER(i, r, sg);
             sf->rows[r].orig = i; sf->rows[r].kind = SFRK_EQ; sf->rows[r].sigma = sg; r++;
+            if (!hasQ) slack_col++;
         } else if (!flo) {
             double br = uc3[i]; double sg = br < 0.0 ? -1.0 : 1.0; sf->b[r] = sg * br;
             EMIT_SCATTER(i, r, sg);
-            if (tri_add(&ta, r, nstruct + r, 1.0 * sg)) goto a_fail;
-            sf->cols[nstruct + r].kind = SFCK_SLACK; sf->cols[nstruct + r].idx = r;
+            if (tri_add(&ta, r, slack_col, 1.0 * sg)) goto a_fail;
+            sf->cols[slack_col].kind = SFCK_SLACK; sf->cols[slack_col].idx = r;
+            slack_col++;
             sf->rows[r].orig = i; sf->rows[r].kind = SFRK_UP; sf->rows[r].sigma = sg; r++;
         } else if (!fup) {
             double br = lc3[i]; double sg = br < 0.0 ? -1.0 : 1.0; sf->b[r] = sg * br;
             EMIT_SCATTER(i, r, sg);
-            if (tri_add(&ta, r, nstruct + r, -1.0 * sg)) goto a_fail;
-            sf->cols[nstruct + r].kind = SFCK_SLACK; sf->cols[nstruct + r].idx = r;
+            if (tri_add(&ta, r, slack_col, -1.0 * sg)) goto a_fail;
+            sf->cols[slack_col].kind = SFCK_SLACK; sf->cols[slack_col].idx = r;
+            slack_col++;
             sf->rows[r].orig = i; sf->rows[r].kind = SFRK_LO; sf->rows[r].sigma = sg; r++;
         } else {
             double br = lc3[i]; double sg = br < 0.0 ? -1.0 : 1.0; sf->b[r] = sg * br;
             EMIT_SCATTER(i, r, sg);
-            if (tri_add(&ta, r, nstruct + r, -1.0 * sg)) goto a_fail;
-            sf->cols[nstruct + r].kind = SFCK_SLACK; sf->cols[nstruct + r].idx = r;
+            if (tri_add(&ta, r, slack_col, -1.0 * sg)) goto a_fail;
+            sf->cols[slack_col].kind = SFCK_SLACK; sf->cols[slack_col].idx = r;
+            slack_col++;
             sf->rows[r].orig = i; sf->rows[r].kind = SFRK_LO; sf->rows[r].sigma = sg; r++;
             br = uc3[i]; sg = br < 0.0 ? -1.0 : 1.0; sf->b[r] = sg * br;
             EMIT_SCATTER(i, r, sg);
-            if (tri_add(&ta, r, nstruct + r, 1.0 * sg)) goto a_fail;
-            sf->cols[nstruct + r].kind = SFCK_SLACK; sf->cols[nstruct + r].idx = r;
+            if (tri_add(&ta, r, slack_col, 1.0 * sg)) goto a_fail;
+            sf->cols[slack_col].kind = SFCK_SLACK; sf->cols[slack_col].idx = r;
+            slack_col++;
             sf->rows[r].orig = i; sf->rows[r].kind = SFRK_UP; sf->rows[r].sigma = sg; r++;
         }
     }
@@ -302,12 +309,13 @@ StdForm *stdform_build(int nvar, int ncon,
         if (sf->vars[j].fixed || !is_fin(lx[j]) || !is_fin(ux[j])) continue;
         int c0 = sf->vars[j].col[0];
         if (tri_add(&ta, r, c0, 1.0)) goto a_fail;
-        if (tri_add(&ta, r, nstruct + r, 1.0)) goto a_fail;
-        sf->cols[nstruct + r].kind = SFCK_SLACK; sf->cols[nstruct + r].idx = r;
+        if (tri_add(&ta, r, slack_col, 1.0)) goto a_fail;
+        sf->cols[slack_col].kind = SFCK_SLACK; sf->cols[slack_col].idx = r;
+        slack_col++;
         sf->b[r] = ux[j] - lx[j];
         sf->rows[r].orig = j; sf->rows[r].kind = SFRK_VARUB; sf->rows[r].sigma = 1.0; r++;
     }
-    sf->n = nstruct + r;
+    sf->n = slack_col;
     if (tri_to_csc(sf->n, &ta, &sf->Aptr, &sf->Arow, &sf->Aval)) goto a_fail;
     tri_free(&ta);
     free(csr_ptr); free(csr_j); free(csr_v); free(lc3); free(uc3);

@@ -1402,7 +1402,7 @@ int splu_solve(const SpluFact *F, double *rhs) {
 struct SpQd {
     int n, nz, ready;
     int *ap, *ai, *map, *perm, *parent, *lp, *li, *count, *mark, *path, *pattern;
-    int *sign;
+    int *sign, *reachp, *reachi;
     double *ax, *lx, *d, *scale, *work;
 };
 
@@ -1411,7 +1411,7 @@ void spqd_free(SpQd *F) {
     free(F->ap); free(F->ai); free(F->map); free(F->perm); free(F->parent);
     free(F->lp); free(F->li); free(F->count); free(F->mark); free(F->path);
     free(F->pattern); free(F->sign); free(F->ax); free(F->lx); free(F->d);
-    free(F->scale); free(F->work); free(F);
+    free(F->scale); free(F->work); free(F->reachp); free(F->reachi); free(F);
 }
 
 SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign) {
@@ -1480,7 +1480,35 @@ SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign) {
     size_t lnz = (size_t)(F->lp[n] > 0 ? F->lp[n] : 1);
     F->li = (int *)malloc(lnz*sizeof(int));
     F->lx = (double *)malloc(lnz*sizeof(double));
-    if (!F->li || !F->lx) { spqd_free(F); return NULL; }
+    F->reachp = (int *)malloc(((size_t)n + 1)*sizeof(int));
+    F->reachi = (int *)malloc(lnz*sizeof(int));
+    if (!F->li || !F->lx || !F->reachp || !F->reachi) { spqd_free(F); return NULL; }
+    /* Cache the traversal in numerical update order and write the
+     * row indices of L once, while its pattern is known. */
+    for (int j = 0; j < n; j++) { F->mark[j] = -1; F->count[j] = 0; }
+    int next = 0;
+    for (int k = 0; k < n; k++) {
+        int top = n;
+        F->mark[k] = k;
+        for (int p = F->ap[k]; p < F->ap[k+1]; p++) {
+            int i = F->ai[p], len = 0;
+            while (F->mark[i] != k) {
+                F->path[len++] = i; F->mark[i] = k; i = F->parent[i];
+            }
+            while (len) F->pattern[--top] = F->path[--len];
+        }
+        F->reachp[k] = next;
+        while (top < n) {
+            int i = F->pattern[top++];
+            F->reachi[next++] = i;
+            F->li[F->lp[i]+F->count[i]++] = k;
+        }
+    }
+    F->reachp[n] = next;
+    free(F->parent); F->parent = NULL;
+    free(F->mark); F->mark = NULL;
+    free(F->path); F->path = NULL;
+    free(F->pattern); F->pattern = NULL;
     return F;
 }
 
@@ -1501,26 +1529,21 @@ int spqd_factor(SpQd *F, const double *Ax, double regularization) {
     }
     for (int j = 0; j < n; j++) {
         double a = F->scale[j]; F->scale[j] = a > 0.0 ? 1.0/sqrt(a) : 1.0;
-        F->count[j] = 0; F->mark[j] = -1; F->work[j] = 0.0;
+        F->count[j] = 0; F->work[j] = 0.0;
     }
     for (int k = 0; k < n; k++) {
-        int top = n; F->mark[k] = k;
         for (int p = F->ap[k]; p < F->ap[k+1]; p++) {
-            int i = F->ai[p], len = 0;
+            int i = F->ai[p];
             F->work[i] += F->ax[p]*F->scale[i]*F->scale[k];
-            while (F->mark[i] != k) {
-                F->path[len++] = i; F->mark[i] = k; i = F->parent[i];
-            }
-            while (len) F->pattern[--top] = F->path[--len];
         }
         double dk = F->work[k]+F->sign[k]*regularization;
         F->work[k] = 0.0;
-        while (top < n) {
-            int i = F->pattern[top++], end = F->lp[i]+F->count[i];
+        for (int q = F->reachp[k]; q < F->reachp[k+1]; q++) {
+            int i = F->reachi[q], end = F->lp[i]+F->count[i];
             double yi = F->work[i]; F->work[i] = 0.0;
             for (int p = F->lp[i]; p < end; p++) F->work[F->li[p]] -= F->lx[p]*yi;
             double lki = yi/F->d[i]; dk -= lki*yi;
-            F->li[end] = k; F->lx[end] = lki; F->count[i]++;
+            F->lx[end] = lki; F->count[i]++;
         }
         if (!(F->sign[k]*dk > 1e-300) || !isfinite(dk)) return -1;
         F->d[k] = dk;

@@ -599,7 +599,7 @@ aggiorna i tempi di Primal su otto istanze e i riferimenti indicati nella
 relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 27 novembre.
 Le colonne Primal, Clarabel e SCS di `gp_dave_1`, `theta1`, `qap5` e `truss1`
 sono del 28 novembre, come le misure Primal e Clarabel di `control1`.
-Per `CVXQP1_S`, i tempi di Primal, HiGHS, Clarabel e SCS sono del 28 novembre.
+Per `CVXQP1_S`, i tempi di Primal, HiGHS, Clarabel e SCS sono del 29 novembre.
 Le misure aggiornate di `afiro` e quelle di Primal e Clarabel per
 `infeas_clean_10_10_3` sono del 28 novembre.
 Le righe `ex1223a` e `HS21` usano anche i confronti ripetuti riportati
@@ -618,7 +618,7 @@ Il trattino nella colonna Pajarito indica che manca un tempo valido per lo stess
 [SDPLIB control1 e hinf1](#verifica-sdplib-control1-e-hinf1-del-2026-11-25) ·
 [Nuovo confronto control1](#verifica-sdplib-control1-del-2026-11-28) ·
 [PRIMAL1](#verifica-primal1-del-2026-11-26) ·
-[`CVXQP1_S`](#verifica-cvxqp1_s-del-2026-11-28) ·
+[`CVXQP1_S`](#verifica-cvxqp1_s-del-2026-11-29) ·
 [Selezione binaria con PSD](#verifica-cblib-selezione-binaria-con-psd-del-2026-11-26)
 
 49 istanze da cinque set pubblici, scaricate da `bench/fetch_instances.py`
@@ -676,7 +676,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | QAFIRO | maros-meszaros | qp | 32 x 27 | 0.0005 | 0.0005 | **0.0002** | **0.0002** | 0.0042 | 0.0028 | -1.59078 |
 | DUAL1 | maros-meszaros | qp | 85 x 1 | 0.0021 | **0.0011** | 0.0022 | **0.0011** | 0.0784 | 0.0116 | 0.035013 |
 | PRIMAL1 | maros-meszaros | qp | 325 x 85 | 0.008826 (`OPTIMAL`) | 0.0116 | 0.002543 | **0.001159** | 0.9942 | 0.1304 | -0.0350129657 |
-| CVXQP1_S | maros-meszaros | qp | 100 x 50 | 0.000572 (`OPTIMAL`) | 0.000834 ✗ | **0.000463** | 0.001187 | 0.1125 | N/A | 11590.71811977 |
+| CVXQP1_S | maros-meszaros | qp | 100 x 50 | **0.000433** (`OPTIMAL`) | 0.000863 ✗ | 0.000456 | 0.001229 | 0.1125 | N/A | 11590.71812305 |
 | afiro | netlib | lp | 32 x 27 | **0.000084** | 0.000237 | 0.000093 | 0.000270 | 0.000334 | 0.0018 | -464.75314286 |
 | adlittle | netlib | lp | 97 x 56 | 0.0006 | 0.0007 | **0.0005** | 0.0014 | 0.0018 | 0.0070 | 225495 |
 | blend | netlib | lp | 83 x 74 | 0.0010 | 0.0008 | **0.0005** | 0.0013 | 0.0017 | 0.0029 | -30.8121 |
@@ -888,6 +888,30 @@ Su `gp_dave_1`, il ripristino dei moltiplicatori delle righe originali
 riduce il residuo di stazionarietà pubblicato da `3.312` a `1.70e-10`.
 L'obiettivo primale e il gap relativo rimangono rispettivamente
 `5.506526406863336` e `5.92e-10` nella verifica fra le due build.
+
+### Verifica CVXQP1_S del 2026-11-29
+
+La forma standard compatta rimuove 50 colonne vuote. La condensazione
+di 100 scarti privati e dei relativi moltiplicatori riduce il KKT da
+350 a 150 righe e colonne. La stessa analisi simbolica serve anche
+per il punto iniziale.
+[Derivazione della condensazione](algorithms/quadratic_programming.md#compacting-bounds-and-reusing-the-pattern-at-startup)
+
+| Solver | Serie 1 (ms) | Serie 2 (ms) | Mediana delle serie (ms) | Obiettivo | Residuo massimo | Gap relativo massimo |
+|---|---:|---:|---:|---:|---:|---:|
+| Primal `351d93e` | 0,622 | 0,564 | 0,593 | 11590.71811977427 | 3.06e-10 | 8.84e-11 |
+| Primal | **0,434** | **0,432** | **0,433** | 11590.71812305383 | 6.94e-10 | 4.47e-10 |
+| Clarabel 0.11.1 | 0,454 | 0,457 | 0,456 | 11590.71812054497 | 1.08e-12 | 1.43e-10 |
+| SCS 3.3.1 | 1,271 | 1,186 | 1,229 | 11590.71811942696 | 6.81e-10 | 2.65e-14 |
+| HiGHS 1.15.1 | 0,911 ✗ | 0,815 ✗ | 0,863 ✗ | 11590.71811942677 | 1.32e-7 | 2.29e-10 |
+
+Due serie da 21 prove intercalate, a un thread e dopo il riscaldamento.
+I tempi di Primal (`-O2`) coprono `PRIMAL_optimize`. Quelli dei
+riferimenti escludono caricamento e costruzione. Il controllo indipendente
+usa le matrici MAT originali e richiede residui, gap e scarto obiettivo
+entro `1e-8`. Lo scarto obiettivo scalato fra Primal e Clarabel è
+`2.16e-10`. Il tempo HiGHS è fuori criterio per la stazionarietà e
+quello di SCIP nella tabella principale risale al 19 novembre.
 
 ### Verifica CVXQP1_S del 2026-11-28
 

@@ -1344,61 +1344,99 @@ static int qp_solve_condensed(const SpChol *L, int n, int m, const int *Qp,
     return 0;
 }
 
-/* The augmented matrix keeps the sparsity of Q and A. Transpose the
- * stored lower triangle of Q into the upper CSC expected by spqd. */
+/* Eliminate a private slack and its multiplier in a row b*x + a*s.
+ * Their 2-by-2 Schur update changes only the diagonal for x. */
+typedef struct {
+    int row, slack, variable, slack_diag, variable_diag;
+    double slack_coef, variable_coef, inverse, weight, cross;
+} QpBound;
+
 typedef struct {
     SpQd *factor;
-    int *map;
-    double *values, *step, *error;
+    int *map, *ids, *diag;
+    int nbound;
+    QpBound *bounds;
+    double *values, *step, *error, *compact;
 } QpDirect;
 
 static void qp_direct_free(QpDirect *kkt)
 {
     spqd_free(kkt->factor);
-    free(kkt->map);
-    free(kkt->values);
-    free(kkt->step);
-    free(kkt->error);
+    free(kkt->map); free(kkt->ids); free(kkt->diag); free(kkt->bounds);
+    free(kkt->values); free(kkt->step); free(kkt->error); free(kkt->compact);
     *kkt = (QpDirect){0};
 }
 
 static void qp_direct_init(QpDirect *kkt, int n, int m, const int *Qp,
-                           const int *Qi, const int *rp, const int *ri,
-                           const double *rv)
+                           const int *Qi, const int *diagpos, const int *Ap,
+                           const int *rp, const int *ri, const double *rv)
 {
-    int size = n + m, nzQ = Qp[n], nz = nzQ + rp[m] + m;
-    int *p = calloc((size_t)size + 1, sizeof(*p));
-    int *row = malloc((size_t)nz * sizeof(*row));
-    int *cursor = malloc((size_t)n * sizeof(*cursor));
-    int *sign = malloc((size_t)size * sizeof(*sign));
-    kkt->map = malloc((size_t)nzQ * sizeof(*kkt->map));
-    kkt->values = malloc((size_t)nz * sizeof(*kkt->values));
-    kkt->step = malloc((size_t)size * sizeof(*kkt->step));
-    kkt->error = malloc((size_t)size * sizeof(*kkt->error));
-    if (!p || !row || !cursor || !sign || !kkt->map ||
-        !kkt->values || !kkt->step || !kkt->error) goto done;
-    for (int j = 0; j < n; j++) {
-        sign[j] = 1;
-        for (int q = Qp[j]; q < Qp[j+1]; q++) p[Qi[q]+1]++;
+    int full = n+m, nzQ = Qp[n], nz = nzQ + rp[m] + m;
+    int *p = calloc((size_t)full+1,sizeof(*p));
+    int *row = malloc((size_t)nz*sizeof(*row));
+    int *cursor = malloc((size_t)n*sizeof(*cursor));
+    int *sign = malloc((size_t)full*sizeof(*sign));
+    int *ids = kkt->ids = calloc((size_t)full,sizeof(*ids));
+    kkt->bounds = malloc((size_t)m*sizeof(*kkt->bounds));
+    kkt->diag = malloc((size_t)m*sizeof(*kkt->diag));
+    kkt->map = malloc((size_t)nzQ*sizeof(*kkt->map));
+    kkt->values = malloc((size_t)nz*sizeof(*kkt->values));
+    kkt->step = malloc((size_t)full*sizeof(*kkt->step));
+    kkt->error = malloc((size_t)full*sizeof(*kkt->error));
+    kkt->compact = malloc((size_t)full*sizeof(*kkt->compact));
+    if (!p || !row || !cursor || !sign || !ids || !kkt->bounds || !kkt->diag ||
+        !kkt->map || !kkt->values || !kkt->step || !kkt->error || !kkt->compact)
+        goto done;
+    /* Mark both endpoints: a column with only its diagonal stored can
+     * still occur as a row index in an earlier Hessian column. */
+    for (int j = 0; j < n; j++) for (int q = Qp[j]; q < Qp[j+1]; q++)
+        if (Qi[q] != j) ids[Qi[q]] = ids[j] = 1;
+    /* Select only rows with one remaining variable and a private column.
+     * A private column touches no other row, so eliminations are disjoint. */
+    for (int i = 0; i < m; i++) {
+        if (rp[i+1] - rp[i] != 2) continue;
+        int entry = rp[i] + 1, slack = ri[entry], variable = ri[entry-1];
+        if (ids[slack] || Ap[slack+1] - Ap[slack] != 1 || rv[entry] == 0.0) continue;
+        ids[slack] = ids[n+i] = -1;
+        kkt->bounds[kkt->nbound++] = (QpBound){
+            .row = i, .slack = slack, .variable = variable,
+            .slack_diag = diagpos[slack], .variable_diag = diagpos[variable],
+            .slack_coef = rv[entry], .variable_coef = rv[entry-1]
+        };
     }
-    for (int j = 0; j < n; j++) {
+    if (kkt->nbound < 16) {
+        kkt->nbound = 0;
+        memset(ids,0,(size_t)full*sizeof(*ids));
+    }
+    int size = 0, vars = 0;
+    for (int j = 0; j < full; j++) if (ids[j] >= 0) {
+        sign[size] = j < n ? 1 : -1;
+        vars += j < n;
+        ids[j] = size++;
+    }
+    for (int j = 0; j < n; j++) if (ids[j] >= 0)
+        for (int q = Qp[j]; q < Qp[j+1]; q++) p[ids[Qi[q]]+1]++;
+    for (int j = 0; j < vars; j++) {
         p[j+1] += p[j];
         cursor[j] = p[j];
     }
     for (int j = 0; j < n; j++) for (int q = Qp[j]; q < Qp[j+1]; q++) {
-        int k = cursor[Qi[q]]++;
-        row[k] = j;
+        if (ids[j] < 0) { kkt->map[q] = -1; continue; }
+        int k = cursor[ids[Qi[q]]]++;
+        row[k] = ids[j];
         kkt->map[q] = k;
     }
     for (int i = 0; i < m; i++) {
-        int k = p[n+i];
+        int col = ids[n+i];
+        if (col < 0) { kkt->diag[i] = -1; continue; }
+        int k = p[col];
         for (int q = rp[i]; q < rp[i+1]; q++) {
-            row[k] = ri[q];
+            row[k] = ids[ri[q]];
             kkt->values[k++] = -rv[q];
         }
-        row[k] = n+i;
-        sign[n+i] = -1;
-        p[n+i+1] = k+1;
+        row[k] = col;
+        kkt->diag[i] = k;
+        p[col+1] = k+1;
     }
     kkt->factor = spqd_analyze(size, p, row, sign);
 done:
@@ -1406,12 +1444,46 @@ done:
     if (!kkt->factor) qp_direct_free(kkt);
 }
 
-static int qp_direct_factor(QpDirect *kkt, int m, const int *rp,
-                            int nzQ, const double *Mv, double delta)
+static int qp_direct_factor(QpDirect *kkt, int m, int nzQ, const double *Mv, double delta)
 {
-    for (int q = 0; q < nzQ; q++) kkt->values[kkt->map[q]] = Mv[q];
-    for (int i = 0; i < m; i++) kkt->values[nzQ+rp[i+1]+i] = -delta;
+    for (int q = 0; q < nzQ; q++)
+        if (kkt->map[q] >= 0) kkt->values[kkt->map[q]] = Mv[q];
+    for (int i = 0; i < m; i++)
+        if (kkt->diag[i] >= 0) kkt->values[kkt->diag[i]] = -delta;
+    for (int i = 0; i < kkt->nbound; i++) {
+        QpBound *b = &kkt->bounds[i];
+        double ms = Mv[b->slack_diag];
+        double a = b->slack_coef, coef = b->variable_coef;
+        b->inverse = 1.0 / (a*a + delta*ms);
+        b->cross = a*b->inverse;
+        b->weight = ms*b->inverse;
+        if (!(b->weight > 0.0) || !isfinite(b->weight)) return -1;
+        kkt->values[kkt->map[b->variable_diag]] += coef*coef*b->weight;
+    }
     return spqd_factor(kkt->factor, kkt->values, 0.0);
+}
+
+static int qp_direct_apply(QpDirect *kkt, int n, int m, double delta, double *rhs)
+{
+    if (!kkt->nbound) return spqd_solve(kkt->factor, rhs);
+    double *u = kkt->compact;
+    const int *ids = kkt->ids;
+    for (int i = 0; i < n+m; i++) if (ids[i] >= 0) u[ids[i]] = rhs[i];
+    for (int i = 0; i < kkt->nbound; i++) {
+        const QpBound *b = &kkt->bounds[i];
+        double offset = b->weight*rhs[n+b->row] + b->cross*rhs[b->slack];
+        u[ids[b->variable]] -= b->variable_coef*offset;
+    }
+    if (spqd_solve(kkt->factor, u)) return -1;
+    for (int i = 0; i < n+m; i++) if (ids[i] >= 0) rhs[i] = u[ids[i]];
+    for (int i = 0; i < kkt->nbound; i++) {
+        const QpBound *b = &kkt->bounds[i];
+        double r = -rhs[n+b->row] - b->variable_coef*rhs[b->variable];
+        double u0 = rhs[b->slack];
+        rhs[n+b->row] = b->weight*r-b->cross*u0;
+        rhs[b->slack] = b->cross*r+delta*b->inverse*u0;
+    }
+    return 0;
 }
 
 /* Solve for both steps without forming M^-1 A'. Check the original
@@ -1425,7 +1497,7 @@ static int qp_direct_solve(QpDirect *kkt, int n, int m, const int *Qp,
     double *x = kkt->step, *y = x+n, *res = kkt->error;
     memcpy(x, rhs, (size_t)n * sizeof(*x));
     memcpy(y, pr, (size_t)m * sizeof(*y));
-    if (spqd_solve(kkt->factor, x)) return -1;
+    if (qp_direct_apply(kkt, n, m, delta, x)) return -1;
     for (int attempt = 0; attempt < 2; attempt++) {
         memcpy(res, rhs, (size_t)n * sizeof(*res));
         double scale = 1.0;
@@ -1454,7 +1526,7 @@ static int qp_direct_solve(QpDirect *kkt, int n, int m, const int *Qp,
             memcpy(dy, y, (size_t)m * sizeof(*dy));
             return 0;
         }
-        if (attempt || spqd_solve(kkt->factor, res)) return -1;
+        if (attempt || qp_direct_apply(kkt, n, m, delta, res)) return -1;
         for (int j = 0; j < n+m; j++) x[j] += res[j];
     }
     return -1;
@@ -1536,13 +1608,17 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
     int *Ki = NULL; double *Kx = NULL; int kcap = 0;
     int *Kperm = NULL, *Kpat = NULL;   /* cached AMD ordering of K's pattern */
     int Kpatn = -1;
+    QpDirect direct = {0};
+    int *slack = NULL;
+    double *weight = NULL, *condensed = NULL;
     int memfail = 0;
     if (!rp||!rd||!Qx||!tmpn||!tmpm||!dyA||!dxA||!dzA||!dxC||!dzC||!D||!u||!Atdy||
         !Mval||!W||!Kd||!rptr||!ridx||!rval||!diagpos||!Kp) memfail = 1;
 
 #define IPMQP_FREE() do { free(rp);free(rd);free(Qx);free(tmpn);free(tmpm);free(dyA);\
     free(dxA);free(dzA);free(dxC);free(dzC);free(D);free(u);free(Atdy);free(Mval);\
-    free(W);free(Kd);free(rptr);free(ridx);free(rval);free(diagpos);free(Kp);free(Ki);free(Kx);free(Kperm);free(Kpat);} while(0)
+    free(W);free(Kd);free(rptr);free(ridx);free(rval);free(diagpos);free(Kp);free(Ki);free(Kx);free(Kperm);free(Kpat); \
+    qp_direct_free(&direct); free(slack); free(weight); free(condensed);} while(0)
     if (memfail) { IPMQP_FREE(); return IPM_MEMORY; }
 
     /* CSR of A */
@@ -1565,6 +1641,36 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
         if (diagpos[j] < 0) { IPMQP_FREE(); return IPM_SINGULAR; }
     }
 
+    int dense_q = 0;
+    size_t qentries = 0;
+    for (int j = 0; j < n; j++) for (int k = Qptr[j]; k < Qptr[j+1]; k++) {
+        if (Qval[k] == 0.0) continue;
+        if (Qrow[k] >= dense_q) dense_q = Qrow[k] + 1;
+        qentries++;
+    }
+    if (dense_q < 32 || dense_q > 512 ||
+        qentries < 0.4 * dense_q * (dense_q + 1)) dense_q = 0;
+    int d = n - m;
+    if (dense_q && dense_q <= d && d <= 512) {
+        slack = malloc((size_t)m * sizeof(*slack));
+        weight = malloc((size_t)m * sizeof(*weight));
+        condensed = malloc((size_t)d * d * sizeof(*condensed));
+        if (!weight || !condensed) { free(slack); slack = NULL; }
+        for (int i = 0; slack && i < m; i++) {
+            int s = rptr[i + 1] - 1;
+            if (s < rptr[i] || ridx[s] < d ||
+                (s > rptr[i] && ridx[s - 1] >= d) ||
+                Aptr[ridx[s] + 1] - Aptr[ridx[s]] != 1 ||
+                Qptr[ridx[s] + 1] - Qptr[ridx[s]] != 1 || rval[s] == 0.0) {
+                free(slack); slack = NULL;
+            } else slack[i] = s;
+        }
+    }
+
+    if (!slack && n >= 48 && (long long)n + m <= 1000 &&
+        nnzQ <= 8*n && nnzA <= 10*m)
+        qp_direct_init(&direct, n, m, Qptr, Qrow, diagpos, Aptr, rptr, ridx, rval);
+
     /* ---- starting point (Mehrotra LS, Theta = I) ---- */
     if (x0) { for (int j = 0; j < n; j++) if (x0[j] != x0[j]) { x0 = NULL; break; } }
     if (x0) {
@@ -1581,27 +1687,49 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
             }
         for (int j = 0; j < n; j++) { double s2 = c[j] + Qx[j] - tmpn[j]; z[j] = s2 > 1e-2 ? s2 : 1e-2; }
     } else {
-        for (int j = 0; j < n; j++) D[j] = 1.0;   /* theta = I */
-        SpChol *L0 = NULL; double d0 = 1e-9;
-        for (int tr = 0; tr < 6 && !L0; tr++) {
-            L0 = factor_K(Aptr, Arow, Aval, D, m, n, d0, Kd, Kp, &kcap, &Ki, &Kx,
-                          &Kperm, &Kpat, &Kpatn);
-            if (!L0) d0 *= 100.0;
+        int started = 0;
+        /* With M = I, the augmented system gives the same two
+         * least-squares multipliers as (A A' + 1e-9 I). */
+        if (direct.factor) {
+            memset(Mval, 0, (size_t)nnzQ * sizeof(*Mval));
+            for (int j = 0; j < n; j++) Mval[diagpos[j]] = 1.0;
+            for (int i = 0; i < m; i++) {
+                double fit = -b[i], obj = 0.0;
+                for (int q = rptr[i]; q < rptr[i+1]; q++) {
+                    fit += rval[q];
+                    obj -= rval[q]*c[ridx[q]];
+                }
+                dyA[i] = fit;
+                tmpm[i] = obj;
+            }
+            started = qp_direct_factor(&direct, m, nnzQ, Mval, 1e-9) == 0 &&
+                qp_direct_solve(&direct, n, m, Qptr, Qrow, Mval, rptr, ridx, rval, 1e-9,
+                                dyA, tmpn, dxA, dyA) == 0 &&
+                qp_direct_solve(&direct, n, m, Qptr, Qrow, Mval, rptr, ridx, rval, 1e-9,
+                                tmpm, tmpn, dxA, y) == 0;
         }
-        if (!L0) { IPMQP_FREE(); return IPM_SINGULAR; }
-        for (int i = 0; i < m; i++) { double s = b[i];
-            for (int p = rptr[i]; p < rptr[i + 1]; p++) s -= rval[p];
-            tmpm[i] = s; }
-        if (spchol_solve_ord(L0, tmpm)) { spchol_free(L0); IPMQP_FREE(); return IPM_SINGULAR; }
+        if (!started) {
+            for (int j = 0; j < n; j++) D[j] = 1.0;   /* theta = I */
+            SpChol *L0 = NULL; double d0 = 1e-9;
+            for (int tr = 0; tr < 6 && !L0; tr++) {
+                L0 = factor_K(Aptr, Arow, Aval, D, m, n, d0, Kd, Kp, &kcap, &Ki, &Kx,
+                              &Kperm, &Kpat, &Kpatn);
+                if (!L0) d0 *= 100.0;
+            }
+            if (!L0) { IPMQP_FREE(); return IPM_SINGULAR; }
+            for (int i = 0; i < m; i++) { double s = b[i];
+                for (int p = rptr[i]; p < rptr[i + 1]; p++) s -= rval[p];
+                dyA[i] = s; }
+            if (spchol_solve_ord(L0, dyA)) { spchol_free(L0); IPMQP_FREE(); return IPM_SINGULAR; }
+            for (int i = 0; i < m; i++) { double s = 0.0;
+                for (int p = rptr[i]; p < rptr[i + 1]; p++) s += rval[p] * c[ridx[p]];
+                y[i] = s; }
+            if (spchol_solve_ord(L0, y)) { spchol_free(L0); IPMQP_FREE(); return IPM_SINGULAR; }
+            spchol_free(L0);
+        }
         for (int j = 0; j < n; j++) x[j] = 1.0;
         for (int j = 0; j < n; j++)
-            for (int p = Aptr[j]; p < Aptr[j + 1]; p++) x[j] += Aval[p] * tmpm[Arow[p]];
-        for (int i = 0; i < m; i++) { double s = 0.0;
-            for (int p = rptr[i]; p < rptr[i + 1]; p++) s += rval[p] * c[ridx[p]];
-            tmpm[i] = s; }
-        if (spchol_solve_ord(L0, tmpm)) { spchol_free(L0); IPMQP_FREE(); return IPM_SINGULAR; }
-        for (int i = 0; i < m; i++) y[i] = tmpm[i];
-        spchol_free(L0);
+            for (int p = Aptr[j]; p < Aptr[j + 1]; p++) x[j] += Aval[p] * dyA[Arow[p]];
         for (int j = 0; j < n; j++) tmpn[j] = 0.0;
         for (int j = 0; j < n; j++)
             for (int p = Aptr[j]; p < Aptr[j + 1]; p++) tmpn[j] += Aval[p] * y[Arow[p]];
@@ -1628,38 +1756,6 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
     for (int j = 0; j < n; j++) { double a = fabs(c[j]); if (a > cnorm) cnorm = a; }
     for (int p = 0; p < nnzQ; p++) { double a = fabs(Qval[p]); if (a > cnorm) cnorm = a; }
 
-    int dense_q = 0;
-    size_t qentries = 0;
-    for (int j = 0; j < n; j++) for (int k = Qptr[j]; k < Qptr[j+1]; k++) {
-        if (Qval[k] == 0.0) continue;
-        if (Qrow[k] >= dense_q) dense_q = Qrow[k] + 1;
-        qentries++;
-    }
-    if (dense_q < 32 || dense_q > 512 ||
-        qentries < 0.4 * dense_q * (dense_q + 1)) dense_q = 0;
-    int d = n - m;
-    int *slack = NULL;
-    double *weight = NULL, *condensed = NULL;
-    if (dense_q && dense_q <= d && d <= 512) {
-        slack = malloc((size_t)m * sizeof(*slack));
-        weight = malloc((size_t)m * sizeof(*weight));
-        condensed = malloc((size_t)d * d * sizeof(*condensed));
-        if (!weight || !condensed) { free(slack); slack = NULL; }
-        for (int i = 0; slack && i < m; i++) {
-            int s = rptr[i + 1] - 1;
-            if (s < rptr[i] || ridx[s] < d ||
-                (s > rptr[i] && ridx[s - 1] >= d) ||
-                Aptr[ridx[s] + 1] - Aptr[ridx[s]] != 1 ||
-                Qptr[ridx[s] + 1] - Qptr[ridx[s]] != 1 || rval[s] == 0.0) {
-                free(slack); slack = NULL;
-            } else slack[i] = s;
-        }
-    }
-
-    QpDirect direct = {0};
-    if (!slack && n >= 48 && (long long)n + m <= 1000 &&
-        nnzQ <= 8*n && nnzA <= 10*m)
-        qp_direct_init(&direct, n, m, Qptr, Qrow, rptr, ridx, rval);
     int status = IPM_MAXITER, no_progress = 0;
     for (int it = 0; it < max_iter; it++) {
         if (primal_cb_iter_on) primal_cb_iter(90);
@@ -1710,7 +1806,7 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
                                                 ridx, rval, slack, delta, weight, condensed) : NULL;
         SpChol *Lm = NULL, *Lk = NULL;
         int use_direct = direct.factor &&
-            qp_direct_factor(&direct, m, rptr, nnzQ, Mval, delta) == 0;
+            qp_direct_factor(&direct, m, nnzQ, Mval, delta) == 0;
 legacy:
         /* A rejected direct or condensed step recomputes both RHS solves
          * from the current iterate with the original Schur factorization. */
@@ -1840,8 +1936,6 @@ legacy:
         for (int j = 0; j < n; j++) { x[j] += ap*dxC[j]; z[j] += ad*dzC[j]; }
         for (int i = 0; i < m; i++) y[i] += ad*tmpm[i];
     }
-    qp_direct_free(&direct);
-    free(slack); free(weight); free(condensed);
     IPMQP_FREE();
 #undef IPMQP_FREE
     return status;

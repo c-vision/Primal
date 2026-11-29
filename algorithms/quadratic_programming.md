@@ -101,8 +101,11 @@ before numerical factorization.
 
 The nonzero pattern comes from $Q$, $A$ and the diagonals. It stays fixed
 as the barrier changes $D$ and $\delta$, so PRIMAL computes the ordering
-and symbolic factorization once per solve. Each iteration factors the
-updated values once, then uses that factor for both right-hand sides.
+and symbolic factorization once per solve. The elimination tree tells
+which earlier columns contribute to each pivot. PRIMAL records those
+columns in update order and reuses the lists at every numerical refactor.
+Each iteration factors the updated values once, then uses that factor
+for both right-hand sides.
 For a sparse $Q$, even a sparse $A$ can give a dense $A M^{-1} A^\top$.
 The augmented form saves the work of forming $M^{-1}A^\top$ and lets the
 fill in the factor determine the cost of triangular solves.
@@ -117,7 +120,33 @@ If factorization or a direction check fails, the iteration computes
 both directions by the original Schur complement. Test `T342` checks
 the primal solution, equality and bound multipliers, and objective
 on coupled quadratic pairs.
-[Measured result](../BENCHMARKS.md#verifica-cvxqp1_s-del-2026-11-28)
+
+### Compacting bounds and reusing the pattern at startup
+
+The QP standard form assigns slack columns to inequalities and upper
+variable bounds. An equality needs only its row. For the direct factor,
+PRIMAL additionally looks for rows with exactly two coefficients. One
+column must appear only in that row and have no off-diagonal Hessian
+entries. When at least 16 rows qualify, the factor drops their private
+slacks and multipliers. The solver reconstructs those pairs for the
+direction and checks the full original Newton equations.
+
+For a qualifying row, let $a$ be the slack coefficient, $\beta$ the
+coefficient of the remaining variable, and $m_s$ the slack diagonal
+in $M$. Eliminating this pair uses the same two-by-two solve as
+below, with $B_i p=\beta\Delta x_j$. It contributes just
+$\beta^2 m_s/(a^2+\delta m_s)$ to the $j$-th diagonal of $M$.
+The other equality rows remain in the sparse factor. On `CVXQP1_S`,
+50 empty equality slots disappear from the standard form, and
+condensation reduces the factor from 350 to 150 rows and columns.
+
+For the initial least-squares point, the same sparsity pattern can
+be factored with $M=I$ and $\delta=10^{-9}$. With zero first right-hand
+side and second right-hand side $r$, eliminating the direction gives
+$(AA^\top+\delta I)\Delta y=-r$. PRIMAL uses this for the starting
+primal fit and the initial equality multipliers. If either start solve
+fails its residual check, startup uses the existing normal equations.
+[Measured result](../BENCHMARKS.md#verifica-cvxqp1_s-del-2026-11-29)
 
 ## Condensing one private slack per row
 
