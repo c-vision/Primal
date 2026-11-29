@@ -23774,8 +23774,75 @@ static void test_t345(void) {
     pend(&p);
 }
 
+static void t346_trace(void *handle, const char *message) {
+    if (strstr(message,"spectral bound certified")) *(int *)handle = 1;
+}
+
+/* M = diag(2*w0,w1), wi in {0,1,2}, w0+w1<=3.
+ * Both criteria attain their optimum at w=(1,2): lambda_min=2,
+ * trace of the inverse=1. The zero allocations include singular M. */
+static void test_t346(void) {
+    cur_name = "T346 integer A- and E-optimal designs";
+    for (int eigen = 0; eigen <= 1; eigen++) {
+        P p; pbegin(&p);
+        PRIMALtask_t t = p.task;
+        int dim = eigen ? 2 : 3, blocks = eigen ? 1 : 2;
+        PRIMAL_appendvars(t,eigen ? 5 : 7);
+        PRIMAL_appendcons(t,eigen ? 6 : 16);
+        PRIMAL_appendbarvars(t,blocks,(int[]){dim,dim});
+        for (int j = 0; j < 2; j++) {
+            PRIMAL_putvarbound(t,j,PRIMAL_BK_RA,0.0,2.0);
+            PRIMAL_putvartype(t,j,PRIMAL_VAR_TYPE_INT);
+            PRIMAL_putarow(t,j,2,(int[]){j,2+j},(double[]){-(2-j),1.0});
+            PRIMAL_putconbound(t,j,PRIMAL_BK_FX,0.0,0.0);
+        }
+        for (int j = 2; j < (eigen ? 5 : 7); j++)
+            PRIMAL_putvarbound(t,j,PRIMAL_BK_FR,0.0,0.0);
+        PRIMAL_putarow(t,2,2,(int[]){0,1},(double[]){1.0,1.0});
+        PRIMAL_putconbound(t,2,PRIMAL_BK_UP,0.0,3.0);
+        PRIMAL_putcj(t,4,eigen ? -1.0 : 1.0);
+        int r = 3;
+        if (!eigen) {
+            PRIMAL_putarow(t,r,3,(int[]){4,5,6},(double[]){-1.0,1.0,1.0});
+            PRIMAL_putconbound(t,r++,PRIMAL_BK_FX,0.0,0.0);
+        }
+        for (int k = 0; k < blocks; k++) for (int i = 0; i < dim; i++)
+            for (int j = 0; j <= i; j++, r++) {
+                int sym = -1;
+                double one = 1.0, weight = i == j ? -1.0 : -0.5, rhs = 0.0;
+                PRIMAL_appendsparsesymmat(t,dim,1,&i,&j,&one,&sym);
+                PRIMAL_putbaraij(t,r,k,1,&sym,&weight);
+                if (i == j && i < 2) {
+                    PRIMAL_putaij(t,r,2+i,1.0);
+                    if (eigen) PRIMAL_putaij(t,r,4,-1.0);
+                } else if (i == j) PRIMAL_putaij(t,r,5+k,1.0);
+                else if (i == 2 && j == k) rhs = -1.0;
+                PRIMAL_putconbound(t,r,PRIMAL_BK_FX,rhs,rhs);
+            }
+        int used = 0;
+        PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
+        PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t346_trace);
+        check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve bounded integer design");
+        check(used,"spectral enumeration closes the bound");
+        double x[7] = {0.0}, obj = NAN, rows = INFINITY, bounds = INFINITY;
+        double psd = INFINITY, integer = INFINITY;
+        PRIMALsolstae status = PRIMAL_SOL_STA_UNKNOWN;
+        check_rc(PRIMAL_getsolsta(t,PRIMAL_SOL_ITG,&status),PRIMAL_RES_OK,"integer status");
+        check(status == PRIMAL_SOL_STA_INTEGER_OPTIMAL,"optimal integer solution");
+        check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITG,x),PRIMAL_RES_OK,"original allocation");
+        check(x[0] == 1.0 && x[1] == 2.0,"analytic allocation");
+        check_rc(PRIMAL_getsolutioninfo(t,PRIMAL_SOL_ITG,&obj,&rows,&bounds,&psd,
+                                       NULL,&integer,NULL,NULL,NULL,NULL,NULL),
+                 PRIMAL_RES_OK,"original feasibility");
+        check(fabs(obj-(eigen ? -2.0 : 1.0)) <= 1e-8,"analytical objective");
+        check(fmax(fmax(rows,bounds),fmax(psd,integer)) <= 1e-8,"original residuals");
+        pend(&p);
+    }
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t346();
     test_t345();
     test_t344();
     test_t343();

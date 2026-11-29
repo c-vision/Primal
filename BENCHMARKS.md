@@ -609,6 +609,7 @@ sono del 28 novembre. Il confronto tra Primal, Clarabel e SCS
 su `HMCR-n20-m400` è del 24 novembre. Il tempo SCS di `mcp100` e quello HiGHS di
 `p0201` provengono dalle rispettive verifiche ripetute.
 Primal, Clarabel e SCS su `demb761` sono del 29 novembre.
+Primal e Pajarito sui design A ed E sono del 29 novembre.
 Le altre misure risalgono al 19 novembre.
 Il trattino nella colonna Pajarito indica che manca un tempo valido per lo stesso ottimo.
 [Disegno sperimentale](#verifica-cblib-expdesign-del-2026-11-25) ·
@@ -650,8 +651,8 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | kpart_diw.15.4.29 | cblib | psd+int | 105 x 255 | 0.018999 (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | — | -95 |
 | rt_2x4_3bars | cblib | psd+int | 64 x 190 | 0.030947 (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | — | 3.0811388301 |
 | clsq_random_32_2_a | cblib | psd+int | 33 x 979 | **0.002406** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 11.626202 | 7.1485454105 |
-| expdesign_A_8_4 | cblib | psd+int | 29 x 134 | 0.5519 | N/A | N/A | N/A | N/A | **0.0272** | 5.93682 |
-| expdesign_E_8_4 | cblib | psd+int | 26 x 50 | 0.0403 | N/A | N/A | N/A | N/A | **0.0247** | -0.344045 |
+| expdesign_A_8_4 | cblib | psd+int | 29 x 134 | **0.001177** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 0.028824 | 5.9368222120 |
+| expdesign_E_8_4 | cblib | psd+int | 26 x 50 | **0.000685** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 0.016068 | -0.3440454473 |
 | syn05m | cblib | exp+int | 24 x 65 | 0.5676 | N/A | N/A | N/A | N/A | **0.0512** | -837.732 |
 | syn10m | cblib | exp+int | 42 x 120 | 6.9118 | N/A | N/A | N/A | N/A | **0.0304** | -1267.35 |
 | rsyn0805m | cblib | exp+int | 174 x 537 | TIME_LIMIT (−1069.245983) | N/A | N/A | N/A | N/A | **1.9644** | -1296.12 |
@@ -1097,6 +1098,26 @@ quelle di Clarabel 3,081 e 3,283 ms. Lettura del CBF, costruzione dei solver e v
 dei certificati sono fuori dai tempi. SCS non ha prodotto un
 certificato valido nel ricontrollo. Su `weak_clean_10_10_3` manca
 un verdetto comparabile da parte dei riferimenti.
+
+### Verifica CBLIB design A ed E del 2026-11-29
+
+Due serie intercalate da 21 prove sui CBF originali a un thread,
+dopo riscaldamento. Primal misura `PRIMAL_optimize` con build
+`-O2`. Pajarito 0.8.3 misura `optimize!`, con HiGHS 1.26.0
+per il master e Clarabel 0.11.1 per i sottoproblemi conici.
+I tempi escludono lettura e costruzione per entrambi.
+
+| Istanza | Primal, prima / seconda serie (ms) | Pajarito, prima / seconda serie (ms) | Residuo massimo Primal | Residuo massimo Pajarito |
+|---|---:|---:|---:|---:|
+| `expdesign_A_8_4` | **1.174 / 1.179** | 28.961 / 28.687 | 2.23e-16 | 8.98e-10 |
+| `expdesign_E_8_4` | **0.686 / 0.684** | 16.322 / 15.813 | 2.23e-16 | 2.23e-16 |
+
+Il controllo ricalcola le righe, gli autovalori minimi dei blocchi PSD
+e l'integralità sui CBF. Pajarito riporta `OPTIMAL` con il limite
+uguale all'incumbent. Primal pubblica `INTEGER_OPTIMAL` dopo il
+confronto tra il punto ammissibile e il limite spettrale, entro
+`1e-8`. Lo scarto scalato massimo tra gli obiettivi è `2.03e-9`.
+[Enumerazione con certificati spettrali](algorithms/mixed_integer_optimization.md#small-integer-a--and-e-optimal-designs)
 
 ### Verifica CBLIB demb761 del 2026-11-29
 

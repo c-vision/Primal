@@ -9,14 +9,15 @@
 
 enum {
     DESIGN_DIM = 8, DESIGN_INTS = 16, DESIGN_ROWS = 576, DESIGN_VARS = 256,
+    DESIGN_SCHUR_DIM = 4,
     DESIGN_COLS = DESIGN_VARS + DESIGN_DIM*(DESIGN_DIM+1)/2 + DESIGN_DIM*(2*DESIGN_DIM+1),
     DESIGN_SMALL_NODES = 180000, DESIGN_LARGE_NODES = 50000000, DESIGN_BOX_NODES = 32768
 };
 
 typedef struct {
-    int d, cols, count, budget, objective, bar[2], offset[2];
+    int d, cols, count, budget, objective, bars, bar[DESIGN_DIM], offset[DESIGN_DIM];
     int root[DESIGN_COLS], integer[DESIGN_COLS], var[DESIGN_INTS], upper[DESIGN_INTS];
-    int diag[DESIGN_DIM], logdiag[DESIGN_DIM];
+    int diag[DESIGN_DIM], component[DESIGN_DIM];
     double fixed[DESIGN_COLS], lo[DESIGN_ROWS], up[DESIGN_ROWS];
     double matrix[DESIGN_INTS+1][DESIGN_DIM*DESIGN_DIM];
     double *raw, *rows;
@@ -78,13 +79,16 @@ static int design_data(PRIMALtask_t t, Design *p) {
         }
     }
     for (int k = 0; k < t->nbarA; k++) {
-        int sym = t->barA_sym[k], which = t->barA_bar[k] == p->bar[0] ? 0 : 1;
+        int sym = t->barA_sym[k], which = 0;
+        while (which < p->bars && p->bar[which] != t->barA_bar[k]) which++;
+        if (which == p->bars) return 0;
+        int dim = t->barDim[p->bar[which]];
         double *row = p->raw + (size_t)t->barA_con[k]*p->cols;
         double weight = t->barA_coef[k];
         if (fabs(weight) != 1.0 && fabs(weight) != 0.5) return 0;
         for (int e = 0; e < t->sym_nnz[sym]; e++) {
             int i = t->sym_subi[sym][e], j = t->sym_subj[sym][e];
-            if (i >= (which+1)*p->d || j >= (which+1)*p->d) return 0;
+            if (i >= dim || j >= dim) return 0;
             double a = (i == j ? weight : 2.0*weight)*t->sym_val[sym][e];
             int col = design_bar_col(p, which, i, j);
             if (row[col] != 0.0 || fabs(a) != 1.0) return 0;
@@ -179,18 +183,18 @@ static int design_box(PRIMALtask_t t, Design *p) {
     return 1;
 }
 
-static int design_objective(PRIMALtask_t t, Design *p) {
+static int design_sum_objective(PRIMALtask_t t, Design *p, double cost) {
     int col = -1;
     for (int j = 0; j < t->numvar; j++) if (t->c[j] != 0.0) {
-        if (col >= 0 || t->c[j] != -1.0 || p->integer[j] >= 0) return 0;
+        if (col >= 0 || t->c[j] != cost || p->integer[j] >= 0) return 0;
         col = p->root[j];
     }
     if (col < 0) return 0;
     int wanted[DESIGN_COLS] = {0};
     wanted[col] = 1;
     for (int i = 0; i < p->d; i++) {
-        int j = p->logdiag[i];
-        if (wanted[j] != 0 || j == p->diag[i]) return 0;
+        int j = p->component[i];
+        if (wanted[j] != 0 || (cost < 0.0 && j == p->diag[i])) return 0;
         wanted[j] = -1;
     }
     for (int r = 0; r < t->numcon; r++) {
@@ -242,7 +246,7 @@ static int design_pattern(PRIMALtask_t t, Design *p) {
             const int *member = t->cone_mem[k];
             if (p->root[member[0]] != p->diag[i]) continue;
             if (found || p->fixed[p->root[member[1]]] != 1.0) return 0;
-            p->logdiag[i] = p->root[member[2]];
+            p->component[i] = p->root[member[2]];
             found = 1;
         }
         if (!found) return 0;
@@ -257,7 +261,7 @@ static int design_pattern(PRIMALtask_t t, Design *p) {
                 !design_affine(t,p,target,i,j)) return 0;
         }
     }
-    return design_objective(t,p);
+    return design_sum_objective(t,p,-1.0);
 }
 
 /* Each coefficient A is within eta I of a positive semidefinite vv'.
@@ -658,7 +662,7 @@ static int design_lift(const Design *p, const DesignSearch *s, double *x) {
         diag[i] = row[i][i]*row[i][i];
         double logdiag = log(diag[i]);
         if (!design_assign(values,p->diag[i],diag[i]) ||
-            !design_assign(values,p->logdiag[i],logdiag)) return 0;
+            !design_assign(values,p->component[i],logdiag)) return 0;
         logdet += logdiag;
     }
     if (!design_assign(values,p->objective,logdet)) return 0;
@@ -680,6 +684,18 @@ static int design_lift(const Design *p, const DesignSearch *s, double *x) {
     return 1;
 }
 
+static double design_min_eig(int d, const double *matrix) {
+    double eig[2*DESIGN_DIM], vec[4*DESIGN_DIM*DESIGN_DIM];
+    for (int j = 0; j < d; j++) eig[j] = NAN;
+    dmat_eig_jacobi(d,matrix,eig,vec);
+    double min = INFINITY;
+    for (int j = 0; j < d; j++) {
+        if (!isfinite(eig[j])) return NAN;
+        min = fmin(min,eig[j]);
+    }
+    return min;
+}
+
 static int design_measures(PRIMALtask_t t, const Design *p, const double *x,
                            double *bars) {
     double ftol = fmin(1e-8,fmin(t->mip_tol_feas,t->tol_co_pfeas));
@@ -695,17 +711,19 @@ static int design_measures(PRIMALtask_t t, const Design *p, const double *x,
         if (!isfinite(activity) || !(activity >= p->lo[r]-ftol && activity <= p->up[r]+ftol))
             return 0;
     }
-    for (int k = 0; k < p->d; k++) {
+    for (int k = 0; k < t->numcones; k++) {
         const int *mem = t->cone_mem[k];
         double v[] = {x[mem[0]],x[mem[1]],x[mem[2]]};
         if (!(cone_signed_slack(PRIMAL_CT_PEXP,0.0,v,3) >= -ftol)) return 0;
     }
-    for (int k = 0; k < 2; k++) {
-        int d = p->d*(k+1);
-        double *matrix = bars + (k ? p->d*p->d : 0);
+    double *matrix = bars;
+    for (int k = 0; k < p->bars; k++) {
+        int d = t->barDim[p->bar[k]];
         for (int i = 0; i < d; i++)
             for (int j = 0; j < d; j++) matrix[i*d+j] = x[design_bar_col(p,k,i,j)];
-        if (!(bar_min_eig(d,matrix,NULL) >= -ftol)) return 0;
+        double eig = design_min_eig(d,matrix);
+        if (!isfinite(eig) || eig < -ftol) return 0;
+        matrix += d*d;
     }
     return 1;
 }
@@ -740,6 +758,7 @@ int mip_logdet_solve(PRIMALtask_t t) {
         t->has_warm || !design_alive(t)) return 0;
     Design p = {0};
     p.d = d;
+    p.bars = 2;
     p.bar[0] = t->barDim[0] == d ? 0 : 1;
     p.bar[1] = 1-p.bar[0];
     if (t->barDim[p.bar[0]] != d || t->barDim[p.bar[1]] != 2*d) return 0;
@@ -784,6 +803,248 @@ int mip_logdet_solve(PRIMALtask_t t) {
     for (int i = 0; i < d; i++) start[i*d+i] += s.shift;
     if (design_enumerate(&s,0,p.budget,start))
         solved = design_publish(t,&s,nextafter(s.best_det + design_error(&s),INFINITY),tolerance);
+done:
+    free(p.raw);
+    return solved;
+}
+
+typedef struct {
+    PRIMALtask_t task;
+    Design *model;
+    int e_optimal, nodes, target[DESIGN_SCHUR_DIM*DESIGN_SCHUR_DIM];
+    int x[DESIGN_INTS], best[DESIGN_INTS], tail[DESIGN_INTS+1];
+    double scale, shift, best_value, bound, direction[DESIGN_SCHUR_DIM];
+} SchurDesign;
+
+/* Read B_ii = M_ii - z for the eigenvalue epigraph. */
+static int schur_eigen_diagonal(const SchurDesign *s, int bar) {
+    const Design *p = s->model;
+    for (int r = 0; r < s->task->numcon; r++) {
+        const double *row = p->rows + (size_t)r*p->cols;
+        if (p->lo[r] != 0.0 || p->up[r] != 0.0 || fabs(row[bar]) != 1.0 ||
+            row[p->objective] != row[bar]) continue;
+        int target = -1, j = 0;
+        for (; j < p->cols; j++) {
+            if (j == bar || j == p->objective || row[j] == 0.0) continue;
+            if (target >= 0 || p->integer[j] >= 0 || row[j] != -row[bar]) break;
+            target = j;
+        }
+        if (j == p->cols && target >= 0) return target;
+    }
+    return -1;
+}
+
+static int schur_design_pattern(SchurDesign *s) {
+    PRIMALtask_t t = s->task;
+    Design *p = s->model;
+    int d = p->d;
+    if (s->e_optimal) {
+        p->objective = -1;
+        for (int j = 0; j < t->numvar; j++) if (t->c[j] != 0.0) {
+            if (p->objective >= 0 || t->c[j] != -1.0 || p->integer[j] >= 0)
+                return 0;
+            p->objective = p->root[j];
+        }
+        if (p->objective < 0) return 0;
+    } else {
+        for (int k = 0; k < d; k++) {
+            p->component[k] = p->root[design_bar_col(p,k,d,d)];
+            for (int j = 0; j < d; j++)
+                if (p->fixed[p->root[design_bar_col(p,k,d,j)]] != (j == k))
+                    return 0;
+        }
+        if (!design_sum_objective(t,p,1.0)) return 0;
+    }
+    for (int i = 0; i < d; i++) for (int j = 0; j <= i; j++) {
+        int bar = p->root[design_bar_col(p,0,i,j)];
+        int target = s->e_optimal && i == j ? schur_eigen_diagonal(s,bar) : bar;
+        if (target < 0 || target == p->objective || !design_affine(t,p,target,i,j)) return 0;
+        for (int k = 1; k < p->bars; k++) {
+            int other = p->root[design_bar_col(p,k,i,j)];
+            if (other != target && p->fixed[other] != p->fixed[target]) return 0;
+        }
+        s->target[i*d+j] = target;
+    }
+    return 1;
+}
+
+/* The assembled matrix includes a diagonal majorant for both the
+ * unsaturated allocations and floating-point assembly. A Rayleigh
+ * quotient on any nonzero direction bounds its minimum eigenvalue. */
+static double schur_rayleigh(int d, const double *matrix, const double *v) {
+    double num = 0.0, norm = 0.0;
+    for (int i = 0; i < d; i++) {
+        norm += v[i]*v[i];
+        for (int j = 0; j < d; j++) num += v[i]*matrix[i*d+j]*v[j];
+    }
+    return num/norm;
+}
+
+/* For each Schur block, PSD implies t_i >= 2*v_i - v' M v.
+ * Solving with the majorant gives a useful test vector even where
+ * the budget allocation has a singular information matrix. */
+static int schur_trace(int d, const double *matrix, double scale,
+                       double *components, double *lower) {
+    double copy[DESIGN_SCHUR_DIM*DESIGN_SCHUR_DIM], *row[DESIGN_SCHUR_DIM];
+    memcpy(copy,matrix,(size_t)d*d*sizeof(*copy));
+    for (int i = 0; i < d; i++) row[i] = copy+i*d;
+    DMat factor = {d,d,row};
+    if (dmat_cholesky(&factor,d)) return 0;
+    *lower = 0.0;
+    for (int i = 0; i < d; i++) {
+        double v[DESIGN_SCHUR_DIM] = {0}, norm1 = 0.0, quad = 0.0;
+        v[i] = 1.0;
+        dmat_chol_solve(&factor,v,d);
+        for (int j = 0; j < d; j++) {
+            norm1 += fabs(v[j]);
+            for (int k = 0; k < d; k++) quad += v[j]*matrix[j*d+k]*v[k];
+        }
+        double rounding = 128.0*DBL_EPSILON*(1.0+fabs(v[i])+scale*norm1*norm1);
+        *lower += 2.0*v[i]-quad-rounding;
+        if (components) components[i] = v[i]+rounding;
+    }
+    return isfinite(*lower);
+}
+
+static int schur_design_score(SchurDesign *s, const double *matrix) {
+    int d = s->model->d;
+    double value;
+    if (s->e_optimal) {
+        if (isfinite(s->best_value) &&
+            schur_rayleigh(d,matrix,s->direction) <= -s->best_value) return 1;
+        double eig[DESIGN_SCHUR_DIM], vec[DESIGN_SCHUR_DIM*DESIGN_SCHUR_DIM];
+        double dir[DESIGN_SCHUR_DIM];
+        for (int j = 0; j < d; j++) eig[j] = NAN;
+        dmat_eig_jacobi(d,matrix,eig,vec);
+        int k = 0;
+        for (int j = 0; j < d; j++) {
+            if (!isfinite(eig[j])) return 0;
+            if (eig[j] < eig[k]) k = j;
+        }
+        for (int i = 0; i < d; i++) dir[i] = vec[i*d+k];
+        double ray = schur_rayleigh(d,matrix,dir);
+        if (!isfinite(ray)) return 0;
+        s->bound = fmin(s->bound,-ray-128.0*DBL_EPSILON*s->scale);
+        value = -ray;
+        if (value < s->best_value)
+            memcpy(s->direction,dir,(size_t)d*sizeof(*dir));
+    } else {
+        if (!schur_trace(d,matrix,s->scale,NULL,&value)) return 0;
+        s->bound = fmin(s->bound,value);
+    }
+    if (value < s->best_value) {
+        s->best_value = value;
+        memcpy(s->best,s->x,(size_t)s->model->count*sizeof(*s->best));
+    }
+    return 1;
+}
+
+static int schur_design_search(SchurDesign *s, int k, int budget, const double *matrix) {
+    const Design *p = s->model;
+    if (++s->nodes >= DESIGN_SMALL_NODES ||
+        ((s->nodes & 255) == 0 && !design_alive(s->task))) return 0;
+    if (k == p->count) return schur_design_score(s,matrix);
+    int min = budget > s->tail[k+1] ? budget-s->tail[k+1] : 0;
+    int max = budget < p->upper[k] ? budget : p->upper[k];
+    for (int w = min; w <= max; w++) {
+        double next[DESIGN_SCHUR_DIM*DESIGN_SCHUR_DIM];
+        for (int i = 0; i < p->d*p->d; i++) next[i] = matrix[i] + w*p->matrix[k+1][i];
+        s->x[k] = w;
+        if (!schur_design_search(s,k+1,budget-w,next)) return 0;
+    }
+    return 1;
+}
+
+static int schur_design_publish(const SchurDesign *s) {
+    PRIMALtask_t t = s->task;
+    const Design *p = s->model;
+    int d = p->d;
+    double x[DESIGN_COLS], values[DESIGN_COLS], matrix[DESIGN_SCHUR_DIM*DESIGN_SCHUR_DIM];
+    double bars[DESIGN_SCHUR_DIM*(DESIGN_SCHUR_DIM+1)*(DESIGN_SCHUR_DIM+1)];
+    memcpy(values,p->fixed,(size_t)p->cols*sizeof(*values));
+    for (int k = 0; k < p->count; k++)
+        if (!design_assign(values,p->var[k],s->best[k])) return 0;
+    for (int i = 0; i < d*d; i++) {
+        matrix[i] = p->matrix[0][i];
+        for (int k = 0; k < p->count; k++) matrix[i] += s->best[k]*p->matrix[k+1][i];
+    }
+    double head = 0.0;
+    if (s->e_optimal) {
+        head = design_min_eig(d,matrix)-128.0*DBL_EPSILON*s->scale;
+    } else {
+        double diagonal[DESIGN_SCHUR_DIM], lower;
+        if (!schur_trace(d,matrix,s->scale,diagonal,&lower)) return 0;
+        for (int j = 0; j < d; j++) {
+            if (!design_assign(values,p->component[j],diagonal[j])) return 0;
+            head += diagonal[j];
+        }
+    }
+    if (!design_assign(values,p->objective,head)) return 0;
+    for (int i = 0; i < d; i++) for (int j = 0; j <= i; j++) {
+        double value = matrix[i*d+j];
+        if (!design_assign(values,s->target[i*d+j],value)) return 0;
+        if (s->e_optimal && i == j &&
+            !design_assign(values,p->root[design_bar_col(p,0,i,j)],value-head)) return 0;
+    }
+    double objective = s->e_optimal ? -head : head, value = t->cfix+objective;
+    double tolerance = fmin(1e-8,fmin(t->tol_co_gap,t->mip_tol_rel_gap));
+    if (!isfinite(value) || !isfinite(s->bound) ||
+        fabs(objective-s->bound) > tolerance*(1.0+fabs(value))) return 0;
+    for (int j = 0; j < p->cols; j++) {
+        double v = values[p->root[j]];
+        x[j] = isnan(v) ? 0.0 : v;
+    }
+    if (!design_measures(t,p,x,bars) || !design_alive(t)) return 0;
+    memcpy(t->x,x,(size_t)t->numvar*sizeof(*x));
+    int size = s->e_optimal ? d*d : (d+1)*(d+1);
+    for (int k = 0; k < p->bars; k++)
+        memcpy(t->barx[p->bar[k]],bars+k*size,(size_t)size*sizeof(*bars));
+    t->pobj = t->dobj = value;
+    t->has_sol = 1;
+    t->solsta = PRIMAL_SOL_STA_INTEGER_OPTIMAL;
+    tlog(t,"MIP: spectral bound certified for integer design\n");
+    return 1;
+}
+
+int mip_schur_design_solve(PRIMALtask_t t) {
+    int bars = t->numbarvar;
+    if (bars <= 0 || bars > DESIGN_SCHUR_DIM || t->numcones || t->nbarC ||
+        t->numvar > DESIGN_VARS || t->numcon <= 0 || t->numcon > DESIGN_ROWS ||
+        t->has_qobj || t->has_qcon || t->numsos || t->cbfn || t->progcb ||
+        t->has_warm || !design_alive(t)) return 0;
+    int dim = t->barDim[0], e_optimal = bars == 1, d = dim-!e_optimal;
+    if (d < 2 || d > DESIGN_SCHUR_DIM || (!e_optimal && bars != d)) return 0;
+    Design p = {.d = d, .cols = t->numvar, .bars = bars};
+    for (int k = 0; k < bars; k++) {
+        if (t->barDim[k] != dim) return 0;
+        p.bar[k] = k;
+        p.offset[k] = p.cols;
+        p.cols += dim*(dim+1)/2;
+    }
+    size_t entries = (size_t)t->numcon*p.cols;
+    p.raw = calloc(2*entries,sizeof(*p.raw));
+    if (!p.raw) return 0;
+    p.rows = p.raw+entries;
+    int solved = 0;
+    SchurDesign s = {.task = t, .model = &p, .e_optimal = e_optimal,
+                     .best_value = INFINITY, .bound = INFINITY};
+    if (!design_data(t,&p) || !design_contract(t,&p) ||
+        !design_box(t,&p) || !schur_design_pattern(&s)) goto done;
+    double vectors[DESIGN_INTS][DESIGN_DIM] = {{0}};
+    s.shift = design_psd_shift(&p,vectors);
+    if (s.shift < 0.0) goto done;
+    s.scale = 1.0;
+    double matrix[DESIGN_SCHUR_DIM*DESIGN_SCHUR_DIM];
+    for (int i = 0; i < d*d; i++) {
+        matrix[i] = p.matrix[0][i];
+        double a = 0.0;
+        for (int k = 0; k < p.count; k++) a = fmax(a,fabs(p.matrix[k+1][i]));
+        s.scale = fmax(s.scale,fabs(matrix[i])+p.budget*a);
+    }
+    s.shift += 512.0*DBL_EPSILON*s.scale;
+    for (int i = 0; i < d; i++) matrix[i*d+i] += s.shift;
+    for (int k = p.count-1; k >= 0; k--) s.tail[k] = s.tail[k+1]+p.upper[k];
+    if (schur_design_search(&s,0,p.budget,matrix)) solved = schur_design_publish(&s);
 done:
     free(p.raw);
     return solved;

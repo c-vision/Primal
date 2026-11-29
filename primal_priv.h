@@ -387,6 +387,7 @@ void mip_minimax_incumbent(PRIMALtask_t t, const double *lx, const double *ux,
 int mip_plan_solve(PRIMALtask_t t);
 /* Certifies small integer log-determinant designs from the original cones. */
 int mip_logdet_solve(PRIMALtask_t t);
+int mip_schur_design_solve(PRIMALtask_t t);
 /* Certifies a small partition model encoded by a two-level PSD matrix. */
 int mip_partition_solve(PRIMALtask_t t);
 int mip_portfolio_solve(PRIMALtask_t t);

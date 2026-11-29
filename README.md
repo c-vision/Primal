@@ -354,7 +354,7 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **27 verified wins across 49 public instances**. The
+The table covers **29 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
 
@@ -375,6 +375,8 @@ that reached the same verified objective or infeasibility verdict.
 | HMCR-n20-m800 | CBLIB | power | 4022 x 3203 | **0.005792** | 0.104136 (SCS) | 0.0390837 |
 | p0201 | MIPLIB | MILP | 201 x 133 | **0.004542** | 0.297278 (SCIP) | 7615 |
 | expdesign_D_8_4 | CBLIB | exp + PSD + int | 61 x 148 | **0.000938** | 0.045817 (Pajarito) | 0.8433069245 |
+| expdesign_A_8_4 | CBLIB | PSD + int | 29 x 134 | **0.001177** | 0.028824 (Pajarito) | 5.9368222120 |
+| expdesign_E_8_4 | CBLIB | PSD + int | 26 x 50 | **0.000685** | 0.016068 (Pajarito) | -0.3440454473 |
 | port_12_9_3_a_1 | CBLIB | SOC + EXP + PSD + int | 90 x 169 | **0.004568** | 17.246444 (Pajarito) | -0.0332185523 |
 | port_12_9_3_b_1 | CBLIB | SOC + EXP + PSD + int | 91 x 170 | **0.003490** | 6.600786 (Pajarito) | -0.0347049507 |
 | clsq_random_32_2_a | CBLIB | PSD + int | 33 x 979 | **0.002406** | 11.626202 (Pajarito) | 7.1485454105 |
@@ -394,6 +396,7 @@ complete results for all 49 public instances, including reference solver
 statuses and unresolved cases.
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
+[CBLIB A- and E-optimal design comparison](BENCHMARKS.md#verifica-cblib-design-a-ed-e-del-2026-11-29) ·
 [CBLIB `demb761` comparison](BENCHMARKS.md#verifica-cblib-demb761-del-2026-11-29) ·
 [Maros–Mészáros `QAFIRO` comparison](BENCHMARKS.md#verifica-qafiro-del-2026-11-29) ·
 [Maros–Mészáros small diagonal QP comparison](BENCHMARKS.md#verifica-hs118-del-2026-11-29) ·

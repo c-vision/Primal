@@ -445,6 +445,46 @@ a valid bound, so the exchange iterations can stop before convergence.
 The search records a bound for every terminal box and verifies the
 reconstructed optimum against their maximum.
 
+### Small integer A- and E-optimal designs
+
+The information matrix $M(w)=M_0+\sum_k w_k A_k$ also supports
+two spectral criteria. E-optimal design maximizes the weakest
+direction of information, $\lambda_{\min}(M)$, using
+$M-zI\succeq0$. A-optimal design minimizes the total variance
+$\mathrm{tr}(M^{-1})$ of an unbiased estimate. For $M\succ0$,
+the Schur complement gives one constraint per basis vector $e_i$.
+
+$$
+\begin{bmatrix}M&e_i\\e_i^\top&t_i\end{bmatrix}\succeq0
+\quad\Longleftrightarrow\quad
+t_i\ge e_i^\top M^{-1}e_i.
+$$
+
+PRIMAL recognizes these equalities and block layouts after
+contracting exact aliases. It uses the same PSD coefficient
+majorant as for D-optimal design to bound allocations with slack
+in the budget. The search enumerates the saturated integer
+allocations for small blocks of order two to four. For E-optimal
+design any Rayleigh quotient on the enlarged matrix is an upper
+bound for its minimum eigenvalue. The search reuses the incumbent's
+eigenvector to discard allocations and computes a fresh direction
+when that test is inconclusive. For A-optimal design, testing each
+PSD block on $(-v,1)$ gives a lower bound
+$t_i\ge 2v_i-v^\top Mv$ for any $v$. The solver uses a triangular
+solve on the enlarged matrix to choose $v$, then measures the
+quadratic form with a rounding margin.
+
+For $M=\mathrm{diag}(2w_0,w_1)$, $w_i\in\{0,1,2\}$ and
+$w_0+w_1\le3$, the allocation $(1,2)$ attains
+$\lambda_{\min}=2$ and $\mathrm{tr}(M^{-1})=1$.
+The other saturated allocation $(2,1)$ gives $1$ and $1.25$.
+Test `T346` checks these optima in the original PSD formulation.
+The selected allocation must satisfy the original rows and
+blocks, and the spectral bound must close the gap. A failed
+recognition, a search limit or an open gap hands the model to
+branch-and-bound. [Implementation](../primal_mip_logdet.c) ·
+[Public CBLIB comparison](../BENCHMARKS.md#verifica-cblib-design-a-ed-e-del-2026-11-29)
+
 ### Partitions encoded by a PSD matrix
 
 Some models use binary indicators $x_{ij}$ for pairs of vertices.
