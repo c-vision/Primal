@@ -608,6 +608,7 @@ più sotto. Le colonne Primal e Clarabel di `beck751` e `rijc781`
 sono del 28 novembre. Il confronto tra Primal, Clarabel e SCS
 su `HMCR-n20-m400` è del 24 novembre. Il tempo SCS di `mcp100` e quello HiGHS di
 `p0201` provengono dalle rispettive verifiche ripetute.
+Primal, Clarabel e SCS su `demb761` sono del 29 novembre.
 Le altre misure risalgono al 19 novembre.
 Il trattino nella colonna Pajarito indica che manca un tempo valido per lo stesso ottimo.
 [Disegno sperimentale](#verifica-cblib-expdesign-del-2026-11-25) ·
@@ -658,7 +659,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | ex1223a | cblib | exp+int | 17 x 60 | **0.0110** | N/A | N/A | N/A | N/A | 0.0167 | 4.57958 |
 | synthes2 | cblib | exp+int | 16 x 47 | 0.3661 | N/A | N/A | N/A | N/A | **0.0306** | 73.0353 |
 | beck751 | cblib | exp | 80 x 59 | **0.000040** | N/A | 0.000347 | 0.0012 | N/A | 0.0038 | 7.50095 |
-| demb761 | cblib | exp | 131 x 93 | 0.0009 | N/A | **0.0007** | 0.2940 | N/A | 0.0043 | 22.3109 |
+| demb761 | cblib | exp | 131 x 93 | **0.000076** (`OPTIMAL`) | N/A | 0.000639 | 0.618028 ✗ | N/A | 0.0043 | 22.310862853 |
 | rijc781 | cblib | exp | 24 x 17 | **0.000027** | N/A | 0.000072 | 0.0002 | N/A | 0.0012 | -4.41429 |
 | gp_dave_1 | cblib | exp | 705 x 988 | **0.001684** | N/A | 0.006903 | 0.097024 | N/A | 0.2190 | 5.5065265164 |
 | LogExpCR-n20-m400 | cblib | exp | 2022 x 1603 | **0.003069** | N/A | 0.020650 | 0.030101 | N/A | 2.6629 | 0.0164814 |
@@ -1096,6 +1097,24 @@ quelle di Clarabel 3,081 e 3,283 ms. Lettura del CBF, costruzione dei solver e v
 dei certificati sono fuori dai tempi. SCS non ha prodotto un
 certificato valido nel ricontrollo. Su `weak_clean_10_10_3` manca
 un verdetto comparabile da parte dei riferimenti.
+
+### Verifica CBLIB demb761 del 2026-11-29
+
+Due serie intercalate da 21 misure del solo solve a un thread sul
+CBF originale. Per Primal e Clarabel 0.11.1 il controllo indipendente
+ricompone fattibilità primale e duale dei coni, stazionarietà e gap
+con il termine costante dell'obiettivo. La soglia di confronto è
+`1e-8`. Il limite interno di Clarabel è `5e-11`.
+
+| Solver | Prima serie (µs) | Seconda serie (µs) | Residuo massimo | Gap relativo massimo | Obiettivo |
+|---|---:|---:|---:|---:|---:|
+| Primal | **78** | **73** | 3.24e-11 | 5.05e-14 | 22.31086285299143 |
+| Clarabel 0.11.1 | 649 | 629 | 3.91e-9 | 2.58e-12 | 22.31086285498768 |
+
+SCS 3.3.1 ha riportato `solved inaccurate` nel controllo da 21
+misure, con residuo `1.98e-5` e gap relativo `3.12e-7`. Il
+risultato di Pajarito del 19 novembre resta nella tabella completa.
+[Avvio e correzione del Newton ridotto](algorithms/exponential_cone.md#reducing-grouped-exponential-epigraphs)
 
 ### Verifica QAFIRO del 2026-11-29
 

@@ -278,6 +278,11 @@ static int gp_eval(const GpModel *g, const double *x, const double *slack,
         }
         gp_rank_one(matrix, group, centered, q);
     }
+    return 1;
+}
+
+static void gp_normal_matrix(const GpModel *g, const GpEval *e,
+                             const double *slack, const double *lambda, DMat *matrix) {
     for (int k = 0; k < g->groups; k++) {
         gp_rank_one(matrix, &g->group[k], e->jac+k*g->dim, lambda[k] / slack[k]);
     }
@@ -291,7 +296,6 @@ static int gp_eval(const GpModel *g, const double *x, const double *slack,
             for (int l = 0; l <= j; l++) v[a[l].col] += qa * a[l].value;
         }
     }
-    return 1;
 }
 
 static void gp_newton(const GpModel *g, const GpEval *e, const DMat *factor,
@@ -422,6 +426,59 @@ static int gp_publish(PRIMALtask_t t, const GpModel *g,
     return 1;
 }
 
+/* Large affine offsets can starve the Hessian of whole directions at
+ * zero. Balance the arguments before computing softmax weights. */
+static int gp_balance_start(const GpModel *g, DMat *matrix, double *x) {
+    for (int j = 0; j < g->dim; j++)
+        memset(matrix->v[j],0,(size_t)(j+1)*sizeof(double));
+    memset(x,0,(size_t)g->dim*sizeof(double));
+    for (int i = 0; i < g->terms; i++) {
+        const GpTerm *p = &g->term[i];
+        gp_rank_one(matrix,&g->group[p->group],p->a,1.0);
+        for (int j = 0; j < g->dim; j++) x[j] -= p->a[j]*p->bias;
+    }
+    if (dmat_cholesky(matrix,g->dim)) return 0;
+    dmat_chol_solve(matrix,x,g->dim);
+    return 1;
+}
+
+/* If the group rows are active, the limiting KKT system avoids the
+ * ill-conditioned lambda/slack term of the normal equations. */
+static int gp_polish(PRIMALtask_t t, const GpModel *g, const double *start,
+                     const double *dual, const double *slack) {
+    int n = g->dim, m = g->groups, size = n+m;
+    double x[n], lambda[m], data[size][size], *rows[size];
+    double rhs[size], jac[m*n];
+    GpEval e = {.jac = jac};
+    memcpy(x,start,sizeof(x));
+    memcpy(lambda,dual,sizeof(lambda));
+    for (int step = 0; step <= 2; step++) {
+        for (int j = 0; j < size; j++) rows[j] = data[j];
+        DMat hessian = {n,n,rows};
+        if (!gp_eval(g,x,slack,lambda,&e,step < 2 ? &hessian : NULL)) return 0;
+        if (gp_publish(t,g,x,lambda,&e)) return 1;
+        if (step == 2) break;
+        for (int j = 0; j < n; j++) {
+            rhs[j] = -e.dual[j];
+            for (int k = j+1; k < n; k++) data[j][k] = data[k][j];
+        }
+        for (int i = 0; i < m; i++) {
+            rhs[n+i] = -e.f[i];
+            for (int j = 0; j < n; j++)
+                data[n+i][j] = data[j][n+i] = jac[i*n+j];
+            memset(data[n+i]+n,0,(size_t)m*sizeof(double));
+        }
+        DMat kkt = {size,size,rows};
+        if (dmat_solve_lu(&kkt,rhs,size)) return 0;
+        for (int j = 0; j < n; j++) x[j] += rhs[j];
+        for (int i = 0; i < m; i++) {
+            lambda[i] += rhs[n+i];
+            if (!(lambda[i] > 0.0)) return 0;
+        }
+    }
+    return 0;
+}
+
 static int gp_solve(PRIMALtask_t t, const GpModel *g, int limit) {
     int constraints = g->groups + g->affine;
     double storage[g->dim][g->dim], *rows[g->dim];
@@ -436,6 +493,14 @@ static int gp_solve(PRIMALtask_t t, const GpModel *g, int limit) {
     e.jac = jac;
     trial.jac = trial_jac;
     if (!gp_eval(g, x, slack, lambda, &e, NULL)) return 0;
+    double start[GP_DIM];
+    int balanced = !g->affine && e.merit > 10.0 &&
+        gp_balance_start(g,&matrix,start) &&
+        gp_eval(g,start,slack,lambda,&trial,NULL) && trial.merit < e.merit;
+    if (balanced) {
+        memcpy(x,start,sizeof(x));
+        for (int k = 0; k < constraints; k++) e.f[k] = trial.f[k];
+    }
     for (int k = 0; k < constraints; k++) slack[k] = fmax(1.0, -e.f[k]);
     double threshold = 0.25 * fmin(t->tol_co_gap, fmin(t->tol_co_pfeas, t->tol_co_dfeas));
     int cap = g->affine ? 2 * GP_STEPS : GP_STEPS;
@@ -446,6 +511,9 @@ static int gp_solve(PRIMALtask_t t, const GpModel *g, int limit) {
         if (debug)
             fprintf(stderr, "  [gp] it=%d dim=%d merit=%.4g gap=%.4g\n", it,g->dim,e.merit,e.gap);
         if (e.merit <= threshold && gp_publish(t, g, x, lambda, &e)) return 1;
+        if (balanced && e.merit < 1e-5 && e.gap < 1e-9 &&
+            gp_polish(t,g,x,lambda,slack)) return 1;
+        gp_normal_matrix(g,&e,slack,lambda,&matrix);
         if (!(e.gap > 0.0) || dmat_cholesky(&matrix, g->dim)) return 0;
 
         double dx[GP_DIM], ds[GP_CONSTRAINTS], dl[GP_CONSTRAINTS], comp[GP_CONSTRAINTS];

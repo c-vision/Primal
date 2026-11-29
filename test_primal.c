@@ -22379,7 +22379,7 @@ static void t322_capture_route(void *handle, const char *message) {
 
 /* T322: minimize x with 2*exp(-x) + 0.5*exp(x) <= 3.
  * The smaller root in exp(x) is 3-sqrt(5). One head has a free alias. */
-static void test_t322(void) {
+static void t322_grouped_heads(double shift) {
     cur_name = "T322 log-sum-exp grouped heads in original units";
     P p; pbegin(&p);
     PRIMALtask_t t = p.task;
@@ -22387,7 +22387,7 @@ static void test_t322(void) {
     PRIMAL_appendcons(t, 6);
     for (int j = 0; j < 8; j++) PRIMAL_putvarbound(t, j, PRIMAL_BK_FR, 0.0, 0.0);
     PRIMAL_putcj(t, 0, 1.0);
-    PRIMAL_putcfix(t, 2.0);
+    PRIMAL_putcfix(t, 2.0-shift);
     for (int i = 0; i < 2; i++) {
         int k = 1 + 3*i, r = 2*i;
         double scale = i == 0 ? 2.0 : 0.5;
@@ -22396,8 +22396,9 @@ static void test_t322(void) {
         PRIMAL_putaij(t, r, k+1, 2.0);
         PRIMAL_putconbound(t, r, PRIMAL_BK_FX, 2.0*scale, 2.0*scale);
         PRIMAL_putaij(t, r+1, k+2, -1.0);
-        PRIMAL_putaij(t, r+1, 0, i == 0 ? -scale : scale);
-        PRIMAL_putconbound(t, r+1, PRIMAL_BK_FX, 0.0, 0.0);
+        double slope = i == 0 ? -scale : scale;
+        PRIMAL_putaij(t, r+1, 0, slope);
+        PRIMAL_putconbound(t, r+1, PRIMAL_BK_FX, slope*shift, slope*shift);
     }
     PRIMAL_putaij(t, 4, 1, -2.0);
     PRIMAL_putaij(t, 4, 7, 2.0);
@@ -22417,8 +22418,8 @@ static void test_t322(void) {
     check_rc(PRIMAL_getsolutioninfo(t, PRIMAL_SOL_ITR, &po, &pr, NULL, NULL, &pc, NULL,
                                     &du, &dr, &dv, NULL, &dc),
              PRIMAL_RES_OK, "original quality");
-    check(fabs(x[0] - log(3.0 - sqrt(5.0))) <= 1e-8, "analytic optimum");
-    check(fabs(po - x[0] - 2.0) <= 1e-12, "objective offset");
+    check(fabs((x[0] - shift) - log(3.0 - sqrt(5.0))) <= 1e-8, "analytic optimum");
+    check(fabs(po - (x[0] - shift) - 2.0) <= 1e-12, "objective offset");
     check(fabs(po - du) <= 1e-8 * (1.0 + fabs(po) + fabs(du)), "original gap");
     check(fmax(pr, pc) <= 1e-8 && fmax(dr, fmax(dv, dc)) <= 1e-8,
           "original primal and dual feasibility");
@@ -22426,6 +22427,11 @@ static void test_t322(void) {
     check(fabs(y[5] - 1.0/sqrt(5.0)) <= 1e-8 && fabs(2.0*y[4] + y[5]) <= 1e-8,
           "upper-row and alias multipliers");
     pend(&p);
+}
+
+static void test_t322(void) {
+    t322_grouped_heads(0.0);
+    t322_grouped_heads(40.0);
 }
 
 static void t323_capture_route(void *handle, const char *message) {

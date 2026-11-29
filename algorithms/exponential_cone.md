@@ -317,6 +317,29 @@ from 80 scalar columns and 59 rows. On `gp_dave_1` the system has order
 [Small models](../BENCHMARKS.md#verifica-mirata-del-2026-11-24) ·
 [`gp_dave_1`](../BENCHMARKS.md#verifica-exp-e-sdp-del-2026-11-28)
 
+Large offsets $\beta_i$ can concentrate the initial softmax weights
+on a few terms, leaving little curvature in some directions. For a
+problem with grouped sums alone, PRIMAL can choose its starting point
+by solving $\min_x \sum_i (a_i^\top x+\beta_i)^2$. It keeps that
+point if it reduces the residual merit of the start at zero.
+
+Near the optimum, the factors $\lambda_g/s_g$ can grow enough to
+obscure the covariance Hessian in floating-point arithmetic. On
+this starting path, if the gap and residuals are already small,
+PRIMAL tries up to two Newton corrections on the active group rows.
+With $J$ the Jacobian of those rows, it solves
+
+$$
+\begin{bmatrix}H & J^\top \\ J & 0\end{bmatrix}
+\begin{bmatrix}\Delta x \\ \Delta\lambda\end{bmatrix}
+=-\begin{bmatrix}c+J^\top\lambda \\ f(x)\end{bmatrix}.
+$$
+
+The original feasibility and gap checks still decide whether to
+publish the corrected point. On `demb761`, this system has 11
+free coordinates and three group rows for 30 exponential cones.
+[CBLIB measurement](../BENCHMARKS.md#verifica-cblib-demb761-del-2026-11-29)
+
 For the lift, set $S_g=\sum_{i\in g}w_i t_i$. The original upper-row
 multiplier is $y_g=\lambda_g/S_g$. For a term $i$ put $r=v_i/u_i$ and
 $d_0=w_i y_g$. Its dual cone triple in PRIMAL's order is
@@ -335,7 +358,8 @@ For example, minimize $x$ subject to $2e^{-x}+e^x/2\le3$. Setting $y=e^x$
 gives $y^2-6y+4\le0$, so the minimum is $x=\log(3-\sqrt5)$. The
 multiplier of the original upper row is $1/\sqrt5$ because the derivative
 of the sum there is $-\sqrt5$. Test `T322` checks this value and the
-lifted multipliers for both a direct head and a free alias. Test `T337`
+lifted multipliers for both a direct head and a free alias, including
+a translation by 40 that makes the start at zero poorly scaled. Test `T337`
 adds an affine row $y\ge 1+x$ to a symmetric exponential sum and checks
 the multipliers before and after a further bound makes the sum inactive.
 [Implementation](../primal_gp.c)
