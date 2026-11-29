@@ -286,7 +286,7 @@ $$
 \min_{u\ge0,\,\mathbf 1^\top u=\eta}
 \quad
 \tfrac12 u^\top(\bar G D^{-1}\bar G^\top)u
-+(\bar b-\bar G D^{-1}c)^\top u .
++(\bar b+\bar G D^{-1}c)^\top u .
 $$
 
 The gradient on the positive support has the common value
@@ -296,7 +296,7 @@ the simplex solution is $u=(1/2,1/2)$. Thus $x_i=-1/2$, $z=3/2$,
 and the original objective is $-5/4$. If the recovered $z$ is
 negative, the face cannot supply this primal solution.
 
-`qp_simplex_face` in [`primal_quad.c`](../primal_quad.c) tries these
+`qp_working_set` in [`primal_quad.c`](../primal_quad.c) tries these
 routes in automatic mode with presolve. It limits the simplex to
 128 coordinates, and tries the dual reduction when the original QP
 has at least twice as many variables as constrained rows. The solver
@@ -306,6 +306,36 @@ candidate or iteration limit. Test `T344` checks both routes, both
 objective senses for the weighted simplex, and a dual face that
 must fall back.
 [Maros–Mészáros measurements](../BENCHMARKS.md#verifica-primal1-e-dual1-del-2026-11-29)
+
+### Diagonal QPs with inequalities and bounds
+
+For a small QP with positive diagonal $D$ and inequality rows, write
+each finite constraint side or variable bound as a row $G_i x\le b_i$.
+The lower side uses the negative row. Eliminating $x$ now gives
+$x=-D^{-1}(c+G^\top y)$ and the dual minimization
+
+$$
+\min_{y\ge0}\quad \tfrac12 y^\top H y+g^\top y,
+\qquad H=G D^{-1}G^\top,\quad g=b+G D^{-1}c .
+$$
+
+The working set can start at $y=0$. There is no sum constraint, so
+the restricted solve is $H_{FF}y_F=-g_F$ and an entry can join
+when its gradient is negative. $H$ is a Gram matrix and can be
+singular. If an entering row $G_i$ is a combination
+$\alpha^\top G_F$, the vector with $d_i=1$ and $d_F=-\alpha$ has
+$H d=0$. PRIMAL verifies the dependence and $g^\top d<0$,
+then moves along $d$ until the first old multiplier reaches zero.
+This exchanges two rows while keeping $y\ge0$.
+
+Test `T345` uses lower bounds $x_1,x_2\ge1$ and the tighter row
+$0.4(x_1+x_2)\ge0.9$. The two lower bounds enter first, and the
+tighter row is dependent on them. The optimum is
+$x_1=x_2=1.125$. The route supports at most 32 primal variables
+and 128 inequality sides. It verifies the recovered point in the
+original model and falls back to the regular QP solver if the
+working set cannot supply a verified point.
+[HS118 measurement](../BENCHMARKS.md#verifica-hs118-del-2026-11-29)
 
 ## PRIMAL implementation
 

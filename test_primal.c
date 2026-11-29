@@ -23684,6 +23684,7 @@ static void test_t344(void) {
         PRIMAL_appendcons(t,2);
         PRIMAL_putvarbound(t,0,PRIMAL_BK_LO,0.0,0.0);
         PRIMAL_putcj(t,0,-1.0);
+        PRIMAL_putcj(t,1,0.25);
         for (int j = 1; j < 8; j++) {
             PRIMAL_putvarbound(t,j,PRIMAL_BK_FR,0.0,0.0);
             PRIMAL_putqobjij(t,j,j,1.0);
@@ -23701,18 +23702,69 @@ static void test_t344(void) {
         double x[8] = {0}, y[2] = {0};
         check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"reconstructed primal point");
         check_rc(PRIMAL_gety(t,PRIMAL_SOL_ITR,y),PRIMAL_RES_OK,"reconstructed row multipliers");
-        double expected_z = fallback ? 0.0 : 1.5, expected_free = fallback ? -2.0 : -0.5;
+        double expected_z = fallback ? 0.0 : 1.625, expected_free = fallback ? -2.0 : -0.625;
         check(fabs(x[0]-expected_z) <= 1e-8 &&
               fabs(x[1]-expected_free) <= 1e-8 && fabs(x[2]-expected_free) <= 1e-8 &&
-              fabs(y[0]+expected_free) <= 1e-8 && fabs(2*y[1]+expected_free) <= 1e-8,
+              fabs(y[0]+expected_free+0.25) <= 1e-8 && fabs(2*y[1]+expected_free) <= 1e-8,
               "analytic primal point and row multipliers");
-        t344_check_kkt(t, fallback ? 4.0 : -1.25);
+        t344_check_kkt(t, fallback ? 3.5 : -1.390625);
         pend(&p);
     }
 }
 
+static void t345_capture_diagonal(void *handle, const char *message) {
+    if (strstr(message, "diagonal QP working set")) *(int *)handle = 1;
+}
+
+/* The tighter row enters after both lower bounds. Its normal is their
+ * linear combination, so the dual must exchange an active constraint. */
+static void test_t345(void) {
+    cur_name = "T345 dependent row in the diagonal QP dual";
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t,8);
+    PRIMAL_appendcons(t,1);
+    for (int j = 0; j < 8; j++) {
+        PRIMAL_putvarbound(t,j,j < 2 ? PRIMAL_BK_RA : PRIMAL_BK_FR,1.0,3.0);
+        PRIMAL_putqobjij(t,j,j,1.0);
+    }
+    PRIMAL_putarow(t,0,2,(int[]){0,1},(double[]){0.4,0.4});
+    PRIMAL_putconbound(t,0,PRIMAL_BK_RA,0.9,1.2);
+    int used = 0;
+    PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
+    PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t345_capture_diagonal);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve diagonal QP with a ranged row");
+    check(used,"dual working set completes the dependent-row exchange");
+    double x[8] = {0}, y = 0;
+    check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"point in original variables");
+    check_rc(PRIMAL_gety(t,PRIMAL_SOL_ITR,&y),PRIMAL_RES_OK,"signed ranged-row multiplier");
+    check(fabs(x[0]-1.125) <= 1e-8 && fabs(x[1]-1.125) <= 1e-8 && fabs(y+2.8125) <= 1e-8,
+          "analytic point and lower-row multiplier");
+    t344_check_kkt(t,1.265625);
+    pend(&p);
+
+    pbegin(&p);
+    t = p.task;
+    PRIMAL_appendvars(t,2);
+    PRIMAL_appendcons(t,1);
+    PRIMAL_putvarbound(t,0,PRIMAL_BK_RA,2.0,50.0);
+    PRIMAL_putvarbound(t,1,PRIMAL_BK_RA,-50.0,50.0);
+    PRIMAL_putqobjij(t,0,0,0.02);
+    PRIMAL_putqobjij(t,1,1,2.0);
+    PRIMAL_putarow(t,0,2,(int[]){0,1},(double[]){10.0,-1.0});
+    PRIMAL_putconbound(t,0,PRIMAL_BK_LO,10.0,0.0);
+    used = 0;
+    PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
+    PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t345_capture_diagonal);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"two-variable diagonal QP with a lower row");
+    check(used,"tiny diagonal QP selects the working set");
+    t344_check_kkt(t,0.04);
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t345();
     test_t344();
     test_t343();
     test_t342();

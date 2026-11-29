@@ -800,8 +800,9 @@ PRIMALrescodee PRIMAL_solvebasis(PRIMALtask_t t) {
  * `writebsolution`/`readbsolution`. `writesolutionfile`/`readsolutionfile` are
  * the same calls (a single format). */
 
-/* Feasible working-set method for min .5*x' H x + g'x on a simplex. */
-enum { QP_FACE_MAX = 128 };
+/* Feasible working set for a convex QP on a simplex or the nonnegative
+ * orthant. A zero radius selects the orthant. */
+enum { QP_DIAGONAL_MAX = 32, QP_FACE_MAX = 128 };
 
 static int qp_face_append(DMat *factor, const double *h, int n,
                           const int *support, int k)
@@ -817,6 +818,50 @@ static int qp_face_append(DMat *factor, const double *h, int n,
     for (int p = 0; p < k; p++) pivot -= row[p]*row[p];
     if (!(pivot > 1e-13*fmax(1.0, fabs(h[(size_t)j*n+j]))) || !isfinite(pivot)) return 0;
     row[k] = sqrt(pivot);
+    return 1;
+}
+
+/* A dependent entering row creates a null direction in the Gram
+ * matrix. Verify the dependence and go to the first zero multiplier. */
+static int qp_face_exchange(DMat *factor, const double *h, const double *g,
+                            int n, int entering,
+                            int *ids, int *used, int count, double *x, double *v)
+{
+    const double *row = h+(size_t)entering*n;
+    for (int k = 0; k < count; k++) v[k] = row[ids[k]];
+    dmat_chol_solve(factor, v, count);
+    for (int j = 0; j < n; j++) {
+        double r = row[j], scale = 1.0+fabs(r);
+        for (int k = 0; k < count; k++) {
+            double p = v[k]*h[(size_t)ids[k]*n+j];
+            r -= p;
+            scale += fabs(p);
+        }
+        if (!(fabs(r) <= 1e-11*scale) || !isfinite(scale)) return 0;
+    }
+    double slope = g[entering];
+    for (int k = 0; k < count; k++) slope -= v[k]*g[ids[k]];
+    if (!(slope < 0.0) || !isfinite(slope)) return 0;
+    int leaving = -1;
+    double step = INFINITY;
+    for (int k = 0; k < count; k++) if (v[k] > 0.0) {
+        double limit = x[ids[k]]/v[k];
+        if (limit < step) { step = limit; leaving = k; }
+    }
+    if (leaving < 0 || !isfinite(step)) return 0;
+    for (int k = 0; k < count; k++) {
+        double value = x[ids[k]]-step*v[k];
+        if (!isfinite(value)) return 0;
+        x[ids[k]] = fmax(0.0, value);
+    }
+    x[ids[leaving]] = 0.0;
+    used[ids[leaving]] = 0;
+    x[entering] = step;
+    for (int k = leaving; k < count-1; k++) ids[k] = ids[k+1];
+    ids[count-1] = entering;
+    used[entering] = 1;
+    for (int k = leaving; k < count; k++)
+        if (!qp_face_append(factor, h, n, ids, k)) return 0;
     return 1;
 }
 
@@ -841,11 +886,14 @@ static int qp_face_solve(int n, const double *h, const double *g, double radius,
         if (value < best) { best = value; first = j; }
         x[j] = 0.0;
     }
-    x[first] = radius;
-    ids[0] = first;
-    used[first] = 1;
-    int count = 1;
-    if (!qp_face_append(factor, h, n, ids, 0)) goto done;
+    int simplex = radius > 0.0, count = 0;
+    if (simplex) {
+        x[first] = radius;
+        ids[0] = first;
+        used[first] = 1;
+        if (!qp_face_append(factor, h, n, ids, 0)) goto done;
+        count = 1;
+    }
     for (int it = 0; it < budget; it++) {
         /* Restricted minimizer: H_FF x_F = -g_F + lambda*1. */
         for (int i = 0; i < count; i++) {
@@ -853,15 +901,15 @@ static int qp_face_solve(int n, const double *h, const double *g, double radius,
             v[i] = 1.0;
         }
         dmat_chol_solve(factor, u, count);
-        dmat_chol_solve(factor, v, count);
-        double num = radius, den = 0.0;
-        for (int i = 0; i < count; i++) {
-            num -= u[i];
-            den += v[i];
-        }
-        if (!(den > 0.0) || !isfinite(den)) goto done;
-        double lam = num/den, step = 1.0;
+        double lam = 0.0, step = 1.0;
         int exiting = -1;
+        if (simplex) {
+            dmat_chol_solve(factor, v, count);
+            double num = radius, den = 0.0;
+            for (int i = 0; i < count; i++) { num -= u[i]; den += v[i]; }
+            if (!(den > 0.0) || !isfinite(den)) goto done;
+            lam = num/den;
+        }
         if (!isfinite(lam)) goto done;
         for (int i = 0; i < count; i++) {
             u[i] += lam*v[i];
@@ -877,7 +925,7 @@ static int qp_face_solve(int n, const double *h, const double *g, double radius,
                 x[ids[i]] = fmax(0.0, x[ids[i]] + step*(u[i]-x[ids[i]]));
             x[ids[exiting]] = 0.0;
             used[ids[exiting]] = 0;
-            if (--count <= 0) goto done;
+            if (--count == 0 && simplex) goto done;
             for (int i = exiting; i < count; i++) {
                 ids[i] = ids[i+1];
                 if (!qp_face_append(factor, h, n, ids, i)) goto done;
@@ -901,8 +949,13 @@ static int qp_face_solve(int n, const double *h, const double *g, double radius,
             break;
         }
         ids[count] = entering;
-        used[entering] = 1;
-        if (!qp_face_append(factor, h, n, ids, count++)) goto done;
+        if (qp_face_append(factor, h, n, ids, count)) {
+            used[entering] = 1;
+            count++;
+        } else if (simplex || !qp_face_exchange(factor, h, g, n, entering,
+                                                 ids, used, count, x, v)) {
+            goto done;
+        }
     }
 done:
     dmat_free(factor);
@@ -1077,7 +1130,7 @@ static int qp_simplex_dual(PRIMALtask_t t, int sense, int m, int budget)
             ids[nz++] = i;
             coeff[i] = c->val[k]/a[i];
             if (coeff[i] == 0.0 || !isfinite(coeff[i])) goto done;
-            g[i] -= (sense*t->c[j]*inv[j])*coeff[i];
+            g[i] += (sense*t->c[j]*inv[j])*coeff[i];
         }
         for (int k = 0; k < nz; k++) {
             int i = ids[k];
@@ -1107,11 +1160,96 @@ done:
     return solved;
 }
 
-/* The ordinary QP path handles any unrecognized shape or failed certificate. */
-int qp_simplex_face(PRIMALtask_t t, int sense)
+/* Dual of a small diagonal QP after expressing finite sides as rows. */
+static int qp_diagonal_inequalities(PRIMALtask_t t, int sense, int limit)
 {
-    int n = t->numvar, nr = t->numcon, eq = -1, upper = 0;
-    if (n < 8 || nr > 2*QP_FACE_MAX || !t->presolve || t->presolve_level < 1 ||
+    int n = t->numvar, nr = t->numcon;
+    if (t->qt_n != n) return 0;
+    double inverse[QP_DIAGONAL_MAX] = {0};
+    for (int k = 0; k < n; k++) {
+        int j = t->qt_j[k];
+        double diag = sense*t->qt_v[k];
+        if (t->qt_i[k] != j || inverse[j] || !(diag > 0.0) || !isfinite(diag)) return 0;
+        inverse[j] = 1.0/diag;
+        if (!isfinite(inverse[j])) return 0;
+    }
+    int lower[2*QP_FACE_MAX], upper[2*QP_FACE_MAX];
+    double rhs[QP_FACE_MAX];
+    int m = 0;
+    for (int i = 0; i < nr+n; i++) {
+        double lo, up;
+        if (i < nr) bound_range(t->bkc[i], t->blc[i], t->buc[i], &lo, &up);
+        else bound_range(t->bkx[i-nr], t->blx[i-nr], t->bux[i-nr], &lo, &up);
+        lower[i] = upper[i] = -1;
+        if (!(lo < up)) return 0;
+        if (isfinite(lo)) {
+            if (m == QP_FACE_MAX) return 0;
+            lower[i] = m;
+            rhs[m++] = -lo;
+        }
+        if (isfinite(up)) {
+            if (m == QP_FACE_MAX) return 0;
+            upper[i] = m;
+            rhs[m++] = up;
+        }
+    }
+    if (!m) return 0;
+    double *G = calloc((size_t)n*m, sizeof(*G));
+    double *H = calloc((size_t)m*m, sizeof(*H));
+    double *y = calloc((size_t)(nr > 0 ? nr : 1), sizeof(*y));
+    double u[QP_FACE_MAX], x[QP_DIAGONAL_MAX], lambda;
+    int solved = 0;
+    if (!G || !H || !y) goto done;
+    for (int j = 0; j < n; j++) {
+        double *g = G+(size_t)j*m;
+        const Col *c = &t->cols[j];
+        for (int k = 0; k < c->nz; k++) {
+            int i = c->sub[k];
+            if (lower[i] >= 0) g[lower[i]] -= c->val[k];
+            if (upper[i] >= 0) g[upper[i]] += c->val[k];
+        }
+        if (lower[nr+j] >= 0) g[lower[nr+j]] = -1.0;
+        if (upper[nr+j] >= 0) g[upper[nr+j]] = 1.0;
+        int nz = 0, ids[QP_FACE_MAX];
+        for (int i = 0; i < m; i++) {
+            if (g[i] == 0.0) continue;
+            ids[nz++] = i;
+            rhs[i] += (sense*t->c[j]*inverse[j])*g[i];
+        }
+        for (int p = 0; p < nz; p++) {
+            int i = ids[p];
+            double term = g[i]*inverse[j];
+            for (int q = 0; q <= p; q++) {
+                int r = ids[q];
+                double v = term*g[r];
+                H[(size_t)i*m+r] += v;
+                if (i != r) H[(size_t)r*m+i] += v;
+            }
+        }
+    }
+    int budget = limit < 4*m ? limit : 4*m;
+    if (!qp_face_solve(m, H, rhs, 0.0, budget, 0, u, &lambda)) goto done;
+    for (int j = 0; j < n; j++) {
+        double gradient = sense*t->c[j];
+        const double *col = G+(size_t)j*m;
+        for (int i = 0; i < m; i++) gradient += col[i]*u[i];
+        x[j] = -inverse[j]*gradient;
+    }
+    for (int i = 0; i < nr; i++) {
+        if (lower[i] >= 0) y[i] -= u[lower[i]];
+        if (upper[i] >= 0) y[i] += u[upper[i]];
+    }
+    solved = qp_face_publish(t, sense, x, y);
+done:
+    free(G); free(H); free(y);
+    return solved;
+}
+
+/* The ordinary QP path handles any unrecognized shape or failed certificate. */
+int qp_working_set(PRIMALtask_t t, int sense)
+{
+    int n = t->numvar, nr = t->numcon, eq = -1, upper = 0, other = 0;
+    if (n < 2 || nr > 2*QP_FACE_MAX || !t->presolve || t->presolve_level < 1 ||
         t->optimizer != PRIMAL_OPTIMIZER_FREE || t->has_warm || t->cbfn || t->progcb ||
         t->optimizer_max_time >= 0.0 || t->lower_obj_cut > -0.5*DBL_MAX ||
         t->upper_obj_cut < 0.5*DBL_MAX || t->intpnt_max_cor >= 0) return 0;
@@ -1119,16 +1257,21 @@ int qp_simplex_face(PRIMALtask_t t, int sense)
         if (t->bkc[i] == PRIMAL_BK_FR) continue;
         if (t->bkc[i] == PRIMAL_BK_FX && eq < 0) eq = i;
         else if (t->bkc[i] == PRIMAL_BK_UP) upper++;
-        else return 0;
+        else other++;
     }
     int limit = iter_cap(t->max_iter_intpnt);
     if (limit <= 1) return 0;
     int size = eq >= 0 ? n : upper;
-    if (size <= 0 || size > QP_FACE_MAX) return 0;
-    int budget = limit < 4*size ? limit : 4*size;
     int ok = 0;
-    if (eq >= 0 && !upper) ok = qp_simplex_primal(t, sense, eq, budget);
-    else if (eq < 0) ok = qp_simplex_dual(t, sense, upper, budget);
+    if (n >= 8 && !other && size > 0 && size <= QP_FACE_MAX) {
+        int budget = limit < 4*size ? limit : 4*size;
+        if (eq >= 0 && !upper) ok = qp_simplex_primal(t, sense, eq, budget);
+        else if (eq < 0) ok = qp_simplex_dual(t, sense, upper, budget);
+    }
     if (ok) tlog(t, "optimal solution found (QP simplex working set)\n");
+    else if (eq < 0 && n <= QP_DIAGONAL_MAX && nr <= 2*QP_FACE_MAX-n) {
+        ok = qp_diagonal_inequalities(t, sense, limit);
+        if (ok) tlog(t, "optimal solution found (diagonal QP working set)\n");
+    }
     return ok;
 }

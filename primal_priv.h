@@ -421,7 +421,7 @@ PRIMALrescodee optimize_conic(PRIMALtask_t t, int s);
 PRIMALrescodee optimize_mip(PRIMALtask_t t, int s);
 /* Quadratic-objective/constraint route via the QCQP encoder. */
 PRIMALrescodee optimize_quad(PRIMALtask_t t, int s);
-int qp_simplex_face(PRIMALtask_t t, int sense);
+int qp_working_set(PRIMALtask_t t, int sense);
 /* Tangent-cuts (outer approximation) route for SDP models. */
 PRIMALrescodee optimize_sdp(PRIMALtask_t t, int s);
 /* Native primal-dual interior-point route for conic/SDP models. */

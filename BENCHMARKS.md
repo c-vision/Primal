@@ -599,11 +599,11 @@ relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 27 novembre.
 Le colonne Primal, Clarabel e SCS di `gp_dave_1`, `theta1`, `qap5` e `truss1`
 sono del 28 novembre. Primal, Clarabel e Hypatia su `control1` sono del
 29 novembre.
-Per `CVXQP1_S`, `PRIMAL1` e `DUAL1`, i tempi di Primal, HiGHS,
-Clarabel e SCS sono del 29 novembre.
+Per `CVXQP1_S`, `PRIMAL1`, `DUAL1`, `HS118`, `HS21` e `QAFIRO`,
+i tempi di Primal, HiGHS, Clarabel e SCS sono del 29 novembre.
 Le misure aggiornate di `afiro` e quelle di Primal e Clarabel per
 `infeas_clean_10_10_3` sono del 28 novembre.
-Le righe `ex1223a` e `HS21` usano anche i confronti ripetuti riportati
+La riga `ex1223a` usa il confronto ripetuto riportato
 più sotto. Le colonne Primal e Clarabel di `beck751` e `rijc781`
 sono del 28 novembre. Il confronto tra Primal, Clarabel e SCS
 su `HMCR-n20-m400` è del 24 novembre. Il tempo SCS di `mcp100` e quello HiGHS di
@@ -619,6 +619,7 @@ Il trattino nella colonna Pajarito indica che manca un tempo valido per lo stess
 [SDPLIB control1 e hinf1](#verifica-sdplib-control1-e-hinf1-del-2026-11-25) ·
 [Nuovo confronto control1](#verifica-sdplib-control1-del-2026-11-29) ·
 [PRIMAL1 e DUAL1](#verifica-primal1-e-dual1-del-2026-11-29) ·
+[HS118 e HS21](#verifica-hs118-del-2026-11-29) ·
 [`CVXQP1_S`](#verifica-cvxqp1_s-del-2026-11-29) ·
 [Selezione binaria con PSD](#verifica-cblib-selezione-binaria-con-psd-del-2026-11-26)
 
@@ -672,9 +673,9 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | truss1 | sdplib | sdp | 6 x 19 | **0.000029** | N/A | 0.000132 | 0.000286 | N/A | 0.0026 | -8.9999963153 |
 | qap5 | sdplib | sdp | 136 x 351 | **0.001577** | N/A | 0.023732 | 0.012461 | N/A | 0.0389 | -436 |
 | mcp100 | sdplib | sdp | 100 x 5050 | **0.058056** | N/A | 0.16674 | 0.851940 | N/A | 0.5324 | 226.157 |
-| HS21 | maros-meszaros | qp | 2 x 1 | **0.000031** | 0.0028 | 0.000041 | 0.0001 | 0.0073 | 0.0019 | 0.0400007 |
-| HS118 | maros-meszaros | qp | 15 x 17 | 0.0003 | 0.0006 | **0.0001** | 0.0003 | 0.0094 | 0.0026 | 664.82 |
-| QAFIRO | maros-meszaros | qp | 32 x 27 | 0.0005 | 0.0005 | **0.0002** | **0.0002** | 0.0042 | 0.0028 | -1.59078 |
+| HS21 | maros-meszaros | qp | 2 x 1 | **0.0000115** (`OPTIMAL`) | 0.000159 ✗ | 0.00002075 | 0.00005025 | 0.0073 | 0.0019 | 0.04 |
+| HS118 | maros-meszaros | qp | 15 x 17 | **0.000032** (`OPTIMAL`) | 0.000237 ✗ | 0.000078 | 0.000162 | 0.0094 | 0.0026 | 664.82045 |
+| QAFIRO | maros-meszaros | qp | 32 x 27 | 0.000579 | 0.000327 ✗ | **0.000136** | 0.000141 | 0.0042 | 0.0028 | -1.5907817939 |
 | DUAL1 | maros-meszaros | qp | 85 x 1 | **0.000259** (`OPTIMAL`) | 0.001060 | 0.001791 | 0.000754 | 0.0784 | 0.0116 | 0.0350129657 |
 | PRIMAL1 | maros-meszaros | qp | 325 x 85 | **0.000311** (`OPTIMAL`) | 0.011438 | 0.002608 | 0.001170 | 0.9942 | 0.1304 | -0.0350129657 |
 | CVXQP1_S | maros-meszaros | qp | 100 x 50 | **0.000433** (`OPTIMAL`) | 0.000863 ✗ | 0.000456 | 0.001229 | 0.1125 | N/A | 11590.71812305 |
@@ -938,6 +939,36 @@ obiettivo, violazione delle righe e dei bound, stazionarietà e gap.
 Il tempo HiGHS è fuori dal criterio comune `1e-8` sulla stazionarietà
 in unità originali. I tempi escludono lettura e costruzione del solver
 di riferimento. La misura SCIP nella tabella principale risale al 19 novembre.
+
+### Verifica HS118 del 2026-11-29
+
+Il working set duale risolve i QP con Hessiana diagonale e lati
+lineari finiti. Se una riga entrante è dipendente dalle righe attive,
+scambia le righe lungo una direzione nulla del Gram.
+[Derivazione](algorithms/quadratic_programming.md#diagonal-qps-with-inequalities-and-bounds)
+
+| Istanza | Primal `c1575c4` (µs) | Primal (µs) | Clarabel 0.11.1 (µs) | SCS 3.3.1 (µs) | HiGHS 1.15.1 (µs) | Obiettivo Primal |
+|---|---:|---:|---:|---:|---:|---:|
+| `HS118` | 296,5 | **32,0** | 77,9 | 161,5 | 237,4 ✗ | 664.8204500000427 |
+| `HS21` | 28,5 ✗ | **11,5** | 20,75 | 50,25 | 159,3 ✗ | 0.04 |
+| `QAFIRO` | 590 | 579 | **136** | 141 | 327 ✗ | -1.590781793906496 |
+
+Due serie da 21 prove intercalate a un thread sui MAT originali.
+`QAFIRO` è un controllo con una serie da 21 prove. I tempi escludono
+lettura e costruzione. Primal è compilato con `-O2`. La verifica
+indipendente richiede residui, gap e scarto obiettivo entro `1e-8`.
+Clarabel usa tolleranze interne `1e-9` su `HS21` e `HS118` e
+`1e-8` su `QAFIRO`. I residui e i gap HiGHS superano il criterio
+comune.
+
+Su `HS118` il residuo massimo di Primal è `3.67e-12` e il gap
+è `3.21e-14`. Su `HS21` entrambi sono zero ai decimali misurati.
+La vecchia build riportava `OPTIMAL` su `HS21` con obiettivo
+`0.0400007358307126` e gap `1.99e-6`. La nuova misura sostituisce
+il confronto precedente. La formula del termine lineare del duale
+diagonale è stata corretta per costi non nulli nelle variabili
+eliminate. `PRIMAL1` e `DUAL1` mantengono la vittoria e la qualità
+nel ricontrollo.
 
 ### Verifica PRIMAL1 e DUAL1 del 2026-11-29
 
