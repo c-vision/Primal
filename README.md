@@ -20,8 +20,10 @@ solves report feasible incumbents and optimality status.
 
 - **LP, QP** — presolve, then simplex for LP or a Mehrotra interior
   point for LP and convex QP. Sparse QPs can reuse an augmented KKT
-  factorization for the predictor and corrector.
-  [QP algorithms](algorithms/quadratic_programming.md#direct-factorization-of-the-sparse-kkt-system)
+  factorization for the predictor and corrector. A working-set method
+  handles QPs on a simplex and some diagonal QPs whose dual has that form.
+  [Sparse KKT](algorithms/quadratic_programming.md#direct-factorization-of-the-sparse-kkt-system) ·
+  [Simplex QPs](algorithms/quadratic_programming.md#working-sets-for-qps-on-a-simplex)
 - **MILP, MIQP** — branch & bound with cutting planes, strong branching,
   probing and primal heuristics. For some integer covers with shared
   capacity, Primal can certify the exact optimum using a cost cutoff
@@ -352,7 +354,7 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **22 verified wins across 49 public instances**. The
+The table covers **24 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
 
@@ -377,6 +379,8 @@ that reached the same verified objective or infeasibility verdict.
 | clsq_random_32_2_a | CBLIB | PSD + int | 33 x 979 | **0.002406** | 11.626202 (Pajarito) | 7.1485454105 |
 | HS21 | Maros-Meszaros | QP | 2 x 1 | **0.000031** | 0.000041 (Clarabel) | 0.0400007 |
 | CVXQP1_S | Maros-Meszaros | QP | 100 x 50 | **0.000433** | 0.000456 (Clarabel) | 11590.71812305 |
+| PRIMAL1 | Maros-Meszaros | QP | 325 x 85 | **0.000311** | 0.001170 (SCS) | -0.0350129657 |
+| DUAL1 | Maros-Meszaros | QP | 85 x 1 | **0.000259** | 0.000754 (SCS) | 0.0350129657 |
 | afiro | Netlib | LP | 32 x 27 | **0.000084** | 0.000093 (Clarabel) | -464.75314286 |
 | infeas_clean_10_10_1 | CBLIB | SDP | 55 x 10 | **0.000010** | 0.003661 (Clarabel) | Infeasible |
 | infeas_clean_10_10_3 | CBLIB | SDP | 55 x 10 | **0.000010** | 0.003182 (Clarabel) | Infeasible |
@@ -387,6 +391,7 @@ complete results for all 49 public instances, including reference solver
 statuses and unresolved cases.
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
+[Maros–Mészáros `PRIMAL1` and `DUAL1` comparison](BENCHMARKS.md#verifica-primal1-e-dual1-del-2026-11-29) ·
 [Maros–Mészáros `CVXQP1_S` comparison](BENCHMARKS.md#verifica-cvxqp1_s-del-2026-11-29) ·
 [SDPLIB `control1` comparison](BENCHMARKS.md#verifica-sdplib-control1-del-2026-11-29) ·
 [Netlib `afiro` comparison](BENCHMARKS.md#verifica-netlib-afiro-del-2026-11-28) ·

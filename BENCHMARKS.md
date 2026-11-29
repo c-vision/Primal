@@ -592,15 +592,15 @@ Le righe `port_*`, `expdesign_D_*` e `kpart_diw.15.4.29` riportano
 gli esiti, gli obiettivi e i tempi delle verifiche del 25 novembre.
 Per `infeas_clean_10_10_1`, `weak_clean_10_10_3` e `hinf1`, le
 colonne Primal e Clarabel riportano i risultati del 25 novembre.
-Per `PRIMAL1`, le colonne Primal, Clarabel e SCS riportano il confronto
-del 26 novembre. Le righe `clsq_random_32_2_a`, `rt_2x4_3bars` e
-`gt2` riportano le verifiche dello stesso giorno. La verifica dei timeout
+Le righe `clsq_random_32_2_a`, `rt_2x4_3bars` e
+`gt2` riportano le verifiche del 26 novembre. La verifica dei timeout
 aggiorna i tempi di Primal su otto istanze e i riferimenti indicati nella
 relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 27 novembre.
 Le colonne Primal, Clarabel e SCS di `gp_dave_1`, `theta1`, `qap5` e `truss1`
 sono del 28 novembre. Primal, Clarabel e Hypatia su `control1` sono del
 29 novembre.
-Per `CVXQP1_S`, i tempi di Primal, HiGHS, Clarabel e SCS sono del 29 novembre.
+Per `CVXQP1_S`, `PRIMAL1` e `DUAL1`, i tempi di Primal, HiGHS,
+Clarabel e SCS sono del 29 novembre.
 Le misure aggiornate di `afiro` e quelle di Primal e Clarabel per
 `infeas_clean_10_10_3` sono del 28 novembre.
 Le righe `ex1223a` e `HS21` usano anche i confronti ripetuti riportati
@@ -618,7 +618,7 @@ Il trattino nella colonna Pajarito indica che manca un tempo valido per lo stess
 [Netlib afiro](#verifica-netlib-afiro-del-2026-11-28) ·
 [SDPLIB control1 e hinf1](#verifica-sdplib-control1-e-hinf1-del-2026-11-25) ·
 [Nuovo confronto control1](#verifica-sdplib-control1-del-2026-11-29) ·
-[PRIMAL1](#verifica-primal1-del-2026-11-26) ·
+[PRIMAL1 e DUAL1](#verifica-primal1-e-dual1-del-2026-11-29) ·
 [`CVXQP1_S`](#verifica-cvxqp1_s-del-2026-11-29) ·
 [Selezione binaria con PSD](#verifica-cblib-selezione-binaria-con-psd-del-2026-11-26)
 
@@ -675,8 +675,8 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | HS21 | maros-meszaros | qp | 2 x 1 | **0.000031** | 0.0028 | 0.000041 | 0.0001 | 0.0073 | 0.0019 | 0.0400007 |
 | HS118 | maros-meszaros | qp | 15 x 17 | 0.0003 | 0.0006 | **0.0001** | 0.0003 | 0.0094 | 0.0026 | 664.82 |
 | QAFIRO | maros-meszaros | qp | 32 x 27 | 0.0005 | 0.0005 | **0.0002** | **0.0002** | 0.0042 | 0.0028 | -1.59078 |
-| DUAL1 | maros-meszaros | qp | 85 x 1 | 0.0021 | **0.0011** | 0.0022 | **0.0011** | 0.0784 | 0.0116 | 0.035013 |
-| PRIMAL1 | maros-meszaros | qp | 325 x 85 | 0.008826 (`OPTIMAL`) | 0.0116 | 0.002543 | **0.001159** | 0.9942 | 0.1304 | -0.0350129657 |
+| DUAL1 | maros-meszaros | qp | 85 x 1 | **0.000259** (`OPTIMAL`) | 0.001060 | 0.001791 | 0.000754 | 0.0784 | 0.0116 | 0.0350129657 |
+| PRIMAL1 | maros-meszaros | qp | 325 x 85 | **0.000311** (`OPTIMAL`) | 0.011438 | 0.002608 | 0.001170 | 0.9942 | 0.1304 | -0.0350129657 |
 | CVXQP1_S | maros-meszaros | qp | 100 x 50 | **0.000433** (`OPTIMAL`) | 0.000863 ✗ | 0.000456 | 0.001229 | 0.1125 | N/A | 11590.71812305 |
 | afiro | netlib | lp | 32 x 27 | **0.000084** | 0.000237 | 0.000093 | 0.000270 | 0.000334 | 0.0018 | -464.75314286 |
 | adlittle | netlib | lp | 97 x 56 | 0.0006 | 0.0007 | **0.0005** | 0.0014 | 0.0018 | 0.0070 | 225495 |
@@ -938,6 +938,31 @@ obiettivo, violazione delle righe e dei bound, stazionarietà e gap.
 Il tempo HiGHS è fuori dal criterio comune `1e-8` sulla stazionarietà
 in unità originali. I tempi escludono lettura e costruzione del solver
 di riferimento. La misura SCIP nella tabella principale risale al 19 novembre.
+
+### Verifica PRIMAL1 e DUAL1 del 2026-11-29
+
+In `PRIMAL1`, l'eliminazione delle 324 variabili libere con Hessiana
+diagonale lascia un QP sul simplesso per gli 85 moltiplicatori delle righe.
+`DUAL1` ha direttamente questa forma. Il metodo a insieme di lavoro
+estende la Cholesky all'ingresso di una coordinata e ricostruisce le
+soluzioni nei due modelli originali.
+[Derivazione del metodo](algorithms/quadratic_programming.md#working-sets-for-qps-on-a-simplex)
+
+| Istanza | Primal `7518acc` (ms) | Primal (ms) | SCS 3.3.1 (ms) | Clarabel 0.11.1 (ms) | HiGHS 1.15.1 (ms) | Obiettivo Primal |
+|---|---:|---:|---:|---:|---:|---:|
+| `PRIMAL1` | 8,782 | **0,311** | 1,170 | 2,608 | 11,438 | -0.03501296573347711 |
+| `DUAL1` | 2,107 | **0,259** | 0,754 | 1,791 | 1,060 | 0.03501296573346869 |
+
+Mediane di due serie da 21 prove intercalate a un thread dopo il
+riscaldamento. Le mediane Primal per serie sono 0,314 e 0,308 ms su
+`PRIMAL1`, 0,258 e 0,260 ms su `DUAL1`. Le corrispondenti mediane
+SCS sono 1,158 e 1,182 ms, 0,765 e 0,743 ms. I tempi escludono
+lettura dei file e costruzione dei solver di riferimento. Primal è
+compilato con `-O2` e confrontato a `1e-8` sui file MAT originali.
+I residui originali massimi di Primal sono `1.71e-14` e `1.85e-14`,
+con gap relativi `4.54e-17` e `2.14e-16`. Tutti e quattro i solver
+rispettano il criterio comune a `1e-8`. Le misure SCIP e Pajarito
+nella tabella principale risalgono alla rilevazione precedente.
 
 ### Verifica PRIMAL1 del 2026-11-26
 

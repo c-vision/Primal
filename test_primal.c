@@ -23626,8 +23626,94 @@ static void test_t343(void) {
     }
 }
 
+static void t344_capture_working_set(void *handle, const char *message) {
+    if (strstr(message, "QP simplex working set")) *(int *)handle = 1;
+}
+
+static void t344_check_kkt(PRIMALtask_t t, double expected) {
+    double p = NAN, d = NAN, pr = INFINITY, pv = INFINITY, dr = INFINITY, dv = INFINITY;
+    check_rc(PRIMAL_getsolutioninfo(t, PRIMAL_SOL_ITR, &p, &pr, &pv, NULL, NULL, NULL,
+                                   &d, &dr, &dv, NULL, NULL),
+             PRIMAL_RES_OK, "original solution metrics");
+    check(fabs(p - expected) <= 1e-8 && fmax(fmax(pr,pv),fmax(dr,dv)) <= 1e-8,
+          "analytic objective and original primal-dual residuals");
+    check(fabs(p - d) <= 1e-8*(1.0+fabs(p)+fabs(d)), "relative gap");
+}
+
+/* Weighted simplex QP and diagonal QP with one nonnegative flat variable. */
+static void test_t344(void) {
+    cur_name = "T344 simplex working set and diagonal dual QP";
+    for (int sign = -1; sign <= 1; sign += 2) {
+        P p; pbegin(&p);
+        PRIMALtask_t t = p.task;
+        PRIMAL_appendvars(t,8);
+        PRIMAL_appendcons(t,2);
+        PRIMAL_putobjsense(t, sign == 1 ? PRIMAL_OBJECTIVE_SENSE_MINIMIZE
+                                      : PRIMAL_OBJECTIVE_SENSE_MAXIMIZE);
+        PRIMAL_putconbound(t,0,PRIMAL_BK_FX,1.0,1.0);
+        PRIMAL_putconbound(t,1,PRIMAL_BK_FR,0.0,0.0);
+        PRIMAL_putaij(t,1,0,10.0);
+        for (int j = 0; j < 8; j++) {
+            double a = j == 1 ? 2.0 : 1.0;
+            PRIMAL_putvarbound(t,j,PRIMAL_BK_RA,0.0,1.0/a);
+            PRIMAL_putaij(t,0,j,a);
+            PRIMAL_putqobjij(t,j,j,sign*2.0*a*a);
+            PRIMAL_putcj(t,j,j < 2 ? 0.0 : sign*2.0*a);
+        }
+        int used = 0;
+        PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
+        PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t344_capture_working_set);
+        check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"weighted simplex solve");
+        check(used,"working-set route selected");
+        double x[8] = {0}, y[2] = {0}, lower[8] = {0};
+        check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"weighted simplex point");
+        check_rc(PRIMAL_gety(t,PRIMAL_SOL_ITR,y),PRIMAL_RES_OK,"simplex equality multiplier");
+        check_rc(PRIMAL_getslx(t,PRIMAL_SOL_ITR,lower),PRIMAL_RES_OK,"simplex bound multipliers");
+        check(fabs(x[0]-0.5) <= 1e-8 && fabs(x[1]-0.25) <= 1e-8 &&
+              fabs(y[0]+sign) <= 1e-8 && fabs(y[1]) <= 1e-8,
+              "analytic simplex point and equality multipliers");
+        /* The reported bound multiplier changes sign with the sense. */
+        if (sign == 1) check(fabs(lower[2]+1.0) <= 1e-8,"analytic lower multiplier");
+        t344_check_kkt(t, sign*0.5);
+        pend(&p);
+    }
+    for (int fallback = 0; fallback < 2; fallback++) {
+        P p; pbegin(&p);
+        PRIMALtask_t t = p.task;
+        PRIMAL_appendvars(t,8);
+        PRIMAL_appendcons(t,2);
+        PRIMAL_putvarbound(t,0,PRIMAL_BK_LO,0.0,0.0);
+        PRIMAL_putcj(t,0,-1.0);
+        for (int j = 1; j < 8; j++) {
+            PRIMAL_putvarbound(t,j,PRIMAL_BK_FR,0.0,0.0);
+            PRIMAL_putqobjij(t,j,j,1.0);
+        }
+        for (int i = 0; i < 2; i++) {
+            double a = 1.0+i;
+            PRIMAL_putarow(t,i,2,(int[]){0,i+1},(double[]){a,a});
+            PRIMAL_putconbound(t,i,PRIMAL_BK_UP,0.0,a*(fallback ? -2.0 : 1.0));
+        }
+        int used = 0;
+        PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
+        PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t344_capture_working_set);
+        check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"diagonal QP solves");
+        check(used == !fallback,"reject the simplex face when its recovered flat variable is negative");
+        double x[8] = {0}, y[2] = {0};
+        check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"reconstructed primal point");
+        check_rc(PRIMAL_gety(t,PRIMAL_SOL_ITR,y),PRIMAL_RES_OK,"reconstructed row multipliers");
+        double expected_z = fallback ? 0.0 : 1.5, expected_free = fallback ? -2.0 : -0.5;
+        check(fabs(x[0]-expected_z) <= 1e-8 &&
+              fabs(x[1]-expected_free) <= 1e-8 && fabs(x[2]-expected_free) <= 1e-8 &&
+              fabs(y[0]+expected_free) <= 1e-8 && fabs(2*y[1]+expected_free) <= 1e-8,
+              "analytic primal point and row multipliers");
+        t344_check_kkt(t, fallback ? 4.0 : -1.25);
+        pend(&p);
+    }
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t344();
     test_t343();
     test_t342();
     test_t341();

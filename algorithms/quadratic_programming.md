@@ -243,6 +243,70 @@ is inactive. Analytic figure produced by
 [`figures/make_figures.c`](figures/make_figures.c) at `1f2ddee`, which checks the
 optimum, the objective and the multiplier against PRIMAL.*
 
+## Working sets for QPs on a simplex
+
+Suppose the only constrained row is $a^\top x=r$, with $a_j>0$,
+$r>0$ and $x\ge0$. The change of variables $u_j=a_j x_j$ puts $u$
+on a simplex with sum $r$. Any upper bound $x_j\le U_j$ is implied
+by that simplex when $a_j U_j\ge r$. The objective in $u$ has
+Hessian $H_{ij}=Q_{ij}/(a_i a_j)$ and linear coefficients $g_j=c_j/a_j$.
+
+The working set $F$ holds the coordinates that may be positive. On
+this face, solve $H_{FF}v=-g_F$ and $H_{FF}w=\mathbf 1$. The row
+multiplier determines the restricted minimizer:
+
+$$
+u_F=v+\lambda w,
+\qquad \lambda=\frac{r-\mathbf 1^\top v}{\mathbf 1^\top w}.
+$$
+
+If a coordinate would become negative, move only as far as the first
+zero and remove that coordinate. Otherwise check the gradient
+$Hu+g$ outside $F$. An inactive coordinate whose gradient is below
+$\lambda$ can reduce the objective, so it enters the working set.
+If all inactive gradients are at least $\lambda$, the simplex KKT
+conditions hold. PRIMAL extends the Cholesky factor by one row at
+an insertion. A removal preserves the factor rows before the removed
+coordinate and recomputes the tail. The direct route checks positive
+definiteness before starting the working set.
+
+### Dualizing a diagonal QP with a flat variable
+
+The same simplex method can solve a larger QP when free variables $x$
+have positive diagonal curvature $D$, one variable $z\ge0$ has cost
+$-\eta z$ with $\eta>0$, and the rows have the form
+$a_i z+G_i x\le b_i$ with $a_i>0$. With nonnegative row multipliers
+$y$, minimizing the Lagrangian over $x$ gives
+$x=-D^{-1}(c+G^\top y)$. Minimizing it over $z\ge0$ requires
+$a^\top y\ge\eta$. On the face where $a^\top y=\eta$, set
+$u_i=a_i y_i$, $\bar G_i=G_i/a_i$ and $\bar b_i=b_i/a_i$.
+The dual on that face is the simplex minimization
+
+$$
+\min_{u\ge0,\,\mathbf 1^\top u=\eta}
+\quad
+\tfrac12 u^\top(\bar G D^{-1}\bar G^\top)u
++(\bar b-\bar G D^{-1}c)^\top u .
+$$
+
+The gradient on the positive support has the common value
+$\lambda=\bar b_i-\bar G_i x$. This recovers $z=\lambda$. For
+example, with free $x_1,x_2$, rows $z+x_i\le1$, $D=I$ and $\eta=1$,
+the simplex solution is $u=(1/2,1/2)$. Thus $x_i=-1/2$, $z=3/2$,
+and the original objective is $-5/4$. If the recovered $z$ is
+negative, the face cannot supply this primal solution.
+
+`qp_simplex_face` in [`primal_quad.c`](../primal_quad.c) tries these
+routes in automatic mode with presolve. It limits the simplex to
+128 coordinates, and tries the dual reduction when the original QP
+has at least twice as many variables as constrained rows. The solver
+checks the reconstructed primal and dual residuals and relative gap
+in the original units. The ordinary QP route handles a rejected
+candidate or iteration limit. Test `T344` checks both routes, both
+objective senses for the weighted simplex, and a dual face that
+must fall back.
+[Maros–Mészáros measurements](../BENCHMARKS.md#verifica-primal1-e-dual1-del-2026-11-29)
+
 ## PRIMAL implementation
 
 ### Routing

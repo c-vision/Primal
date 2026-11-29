@@ -154,6 +154,8 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         return rcon;
     }
 
+    if (t->has_qobj && qp_simplex_face(t, s)) return PRIMAL_RES_OK;
+
     /* min-form internal data */
     double *ci = (double *)malloc((size_t)(nvar > 0 ? nvar : 1) * sizeof(double));
     double *sqv = NULL;            /* min-form scaled Q triplet VALUES (sparse) */
