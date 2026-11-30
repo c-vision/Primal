@@ -354,7 +354,7 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **29 verified wins across 49 public instances**. The
+The table covers **30 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
 
@@ -374,6 +374,7 @@ that reached the same verified objective or infeasibility verdict.
 | HMCR-n20-m400 | CBLIB | power | 2022 x 1603 | **0.002946** | 0.015535 (Clarabel) | 0.0345743 |
 | HMCR-n20-m800 | CBLIB | power | 4022 x 3203 | **0.005792** | 0.104136 (SCS) | 0.0390837 |
 | p0201 | MIPLIB | MILP | 201 x 133 | **0.004542** | 0.297278 (SCIP) | 7615 |
+| gt2 | MIPLIB | MILP | 188 x 29 | **0.009337** | 0.015613 (SCIP) | 21166 |
 | expdesign_D_8_4 | CBLIB | exp + PSD + int | 61 x 148 | **0.000938** | 0.045817 (Pajarito) | 0.8433069245 |
 | expdesign_A_8_4 | CBLIB | PSD + int | 29 x 134 | **0.001177** | 0.028824 (Pajarito) | 5.9368222120 |
 | expdesign_E_8_4 | CBLIB | PSD + int | 26 x 50 | **0.000685** | 0.016068 (Pajarito) | -0.3440454473 |
@@ -396,6 +397,7 @@ complete results for all 49 public instances, including reference solver
 statuses and unresolved cases.
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
+[MIPLIB `gt2` comparison](BENCHMARKS.md#verifica-miplib-gt2-del-2026-11-30) ·
 [CBLIB A- and E-optimal design comparison](BENCHMARKS.md#verifica-cblib-design-a-ed-e-del-2026-11-29) ·
 [CBLIB `demb761` comparison](BENCHMARKS.md#verifica-cblib-demb761-del-2026-11-29) ·
 [Maros–Mészáros `QAFIRO` comparison](BENCHMARKS.md#verifica-qafiro-del-2026-11-29) ·

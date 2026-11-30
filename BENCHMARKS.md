@@ -580,7 +580,7 @@ di tempo, contro il riferimento −1296.12.
 [Verifiche del 23 novembre](#verifica-mirata-del-2026-11-23) ·
 [SDPLIB](#verifica-sdplib-del-2026-11-24) ·
 [Coni power](#verifica-power-cblib-del-2026-11-24) ·
-[`gt2`](#verifica-miplib-gt2-del-2026-11-26) ·
+[`gt2`](#verifica-miplib-gt2-del-2026-11-30) ·
 [`p0201`](#verifica-miplib-p0201-del-2026-11-25) ·
 [Disegno sperimentale CBLIB](#verifica-cblib-expdesign-del-2026-11-25) ·
 [Partizionamento CBLIB](#verifica-cblib-kpart-del-2026-11-25) ·
@@ -592,8 +592,9 @@ Le righe `port_*`, `expdesign_D_*` e `kpart_diw.15.4.29` riportano
 gli esiti, gli obiettivi e i tempi delle verifiche del 25 novembre.
 Per `infeas_clean_10_10_1`, `weak_clean_10_10_3` e `hinf1`, le
 colonne Primal e Clarabel riportano i risultati del 25 novembre.
-Le righe `clsq_random_32_2_a`, `rt_2x4_3bars` e
-`gt2` riportano le verifiche del 26 novembre. La verifica dei timeout
+Le righe `clsq_random_32_2_a` e `rt_2x4_3bars` riportano le verifiche
+del 26 novembre. Primal, HiGHS e SCIP su `gt2` sono del 30 novembre.
+La verifica dei timeout
 aggiorna i tempi di Primal su otto istanze e i riferimenti indicati nella
 relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 27 novembre.
 Le colonne Primal, Clarabel e SCS di `gp_dave_1`, `theta1`, `qap5` e `truss1`
@@ -689,7 +690,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | stocfor1 | netlib | lp | 111 x 117 | 0.0019 | **0.0007** | 0.0009 | 0.0035 | 0.0014 | 0.0045 | -41132 |
 | flugpl | miplib | milp | 18 x 18 | 1.1447 | 0.0408 | N/A | N/A | **0.0066** | 0.0872 | 1.2015e+06 |
 | p0201 | miplib | milp | 201 x 133 | **0.004542** | 0.514129 | N/A | N/A | 0.297278 | 0.5229 | 7615 |
-| gt2 | miplib | milp | 188 x 29 | 0.044372 (`INTEGER_OPTIMAL`) | 0.024667 | N/A | N/A | **0.014623** | 0.0400 | 21166 |
+| gt2 | miplib | milp | 188 x 29 | **0.009337** (`INTEGER_OPTIMAL`) | 0.025642 | N/A | N/A | 0.015613 | 0.0400 | 21166 |
 | pk1 | miplib | milp | 86 x 45 | TIME_LIMIT (11) | >60s | N/A | N/A | **52.768** | >60s | 11 |
 
 **Note misurate** (le celle con ✗ indicano un risultato del riferimento
@@ -1377,6 +1378,24 @@ coefficienti originali restituisce il limite lagrangiano
 `933472/45`, che si arrotonda a `20744` per l'obiettivo intero.
 Questa verifica del 24 novembre lasciava un divario di 422 unità.
 [Euristica e formulazione](algorithms/mixed_integer_optimization.md#shared-capacity-integer-covers)
+
+### Verifica MIPLIB gt2 del 2026-11-30
+
+Due serie intercalate da 21 solve a un thread sul MPS originale,
+dopo riscaldamento. La build Primal è `-O2`. I tempi escludono
+lettura del modello. Tutti i punti restituiti hanno residuo
+massimo zero nelle righe, nei bound e nell'integralità sul MPS.
+I tre solver riportano l'ottimo e il limite intero pari a 21166.
+
+| Solver | Prima serie (ms) | Seconda serie (ms) |
+|---|---:|---:|
+| Primal `43a0899` | 44.840 | 45.926 |
+| Primal, prova anticipata delle coperture | **9.237** | **9.437** |
+| SCIP 10.0.2 | 15.635 | 15.590 |
+| HiGHS 1.15.1 | 25.807 | 25.476 |
+
+Primal riduce il tempo di circa il 79% rispetto alla build di base.
+SCIP è il riferimento valido più rapido. [Programmazione dinamica e prova di copertura](algorithms/mixed_integer_optimization.md#shared-capacity-integer-covers)
 
 ### Verifica MIPLIB gt2 del 2026-11-26
 

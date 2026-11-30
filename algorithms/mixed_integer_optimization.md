@@ -240,9 +240,16 @@ F_k(h)=\min_{0\le q\le u_k,\ q\in\mathbb Z}
 $$
 
 Storing the minimizing $q$ at each state recovers the selected plan.
-With demand $d_r$, $k_r$ items and maximum item count $U_r$, this takes
-$O(k_r(d_r+1)(U_r+1))$ time and $O(k_r(d_r+1))$ space for the traceback.
-Rows expressed in half units are scaled to integers before the recurrence.
+To find all minima for item $k$, write $h=r+\ell a_k$ with $0\le r<a_k$.
+For choices that leave a nonnegative residual, each candidate has
+the form $\ell\gamma+F_{k+1}(r+ja_k)-j\gamma$, where
+$\gamma=c_k+\lambda_{s(k)}$ and $\ell-u_k\le j\le\ell$.
+As $\ell$ increases, a monotone queue maintains the smallest term in that
+window. The choice that overshoots $h$ is compared separately using
+the zero-residual state. Each state enters and leaves the queue at most
+once, so the priced recurrence takes $O(k_r(d_r+1))$ time and space
+with traceback. Rows expressed in half units are scaled to integers
+before the recurrence.
 
 Every integer plan $z_r$ for demand $r$ gives an upper bound on that row's
 minimum priced cost. The price master maximizes
@@ -253,7 +260,11 @@ at those prices and add their inequalities.
 
 **In PRIMAL**, [`mip_cover_incumbent`](../primal_mip_cover.c) tries this at
 the root of eligible single-threaded linear integer minimizations without
-a warm incumbent. It visits demands in several orders, reconstructing
+a warm incumbent. Before constructing the generic cuts, PRIMAL
+tries eight rounds of price generation and allocates stock in
+ascending order of demand. It returns immediately if the point admits
+the exact proof described below. Otherwise the root search can run the
+full price generation and visit demands in several orders, reconstructing
 each row's plan against the remaining stock. It passes the assembled point
 to `mip_point_measures` on the original model. The prices rank the plans,
 and an integer incumbent of cost $C$ gives the exact cutoff $C-1$

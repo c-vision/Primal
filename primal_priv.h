@@ -377,6 +377,7 @@ int mip_point_measures(PRIMALtask_t t, const double *lx, const double *ux,
                               const double *lc, const double *uc, const double *w,
                               double ftol, double itol);
 /* Tries a root incumbent and certifies its bound when the cover proof closes. */
+int mip_cover_solve(PRIMALtask_t t);
 int mip_cover_incumbent(PRIMALtask_t t, const double *lc, const double *uc,
                          double *lx, double *ux, double *candidate,
                          double *scratch, double *objective);

@@ -9,6 +9,7 @@
 enum {
     COVER_DEMANDS = 16, COVER_RESOURCES = 24, COVER_MAX_ROWS = 64,
     COVER_MAX_DEMAND = 8192, COVER_MAX_SUPPLY = 64, COVER_PRICE_ROUNDS = 28,
+    COVER_QUICK_ROUNDS = 8, COVER_QUEUE_SIZE = 2*COVER_MAX_SUPPLY,
     COVER_DP_WORK_LIMIT = 2000000
 };
 
@@ -135,20 +136,34 @@ static double cover_plan(const CoverDemand *d, const int *available,
         if (supply > a->upper) supply = a->upper;
         double cost = a->cost + price[a->resource];
         unsigned char *choice = w->choice + (size_t)k * width;
-        for (int i = 0; i <= need; i++) {
-            double best = next[i];
-            int units = 0, cap = (i + a->units-1) / a->units;
-            if (cap > supply) cap = supply;
-            for (int q = 1; q <= cap; q++) {
-                int left = i - q*a->units;
-                double v = q*cost + next[left > 0 ? left : 0];
-                if (v < best) {
-                    best = v;
-                    units = q;
+        if (supply == 0) {
+            memcpy(value,next,(size_t)width*sizeof(*value));
+            memset(choice,0,(size_t)width*sizeof(*choice));
+        } else {
+            /* In one residue class, a remaining demand r+k*u only
+             * needs the minima of next[r+h*u]-h*cost for k-supply<=h<=k.
+             * The final overshoot belongs to the separate zero state. */
+            int mask = COVER_QUEUE_SIZE-1;
+            for (int residue = 0; residue < a->units && residue <= need; residue++) {
+                double key[COVER_QUEUE_SIZE];
+                int position[COVER_QUEUE_SIZE], first = 0, last = 0;
+                for (int i = residue, step = 0; i <= need; i += a->units, step++) {
+                    if (first < last && position[first&mask] < step-supply) first++;
+                    double pivot = next[i] - step*cost;
+                    while (first < last && key[(last-1)&mask] >= pivot) last--;
+                    position[last&mask] = step;
+                    key[last&mask] = pivot;
+                    last++;
+                    int units = step-position[first&mask];
+                    double best = next[i-units*a->units] + units*cost;
+                    if (residue && step < supply) {
+                        double overshoot = next[0]+(step+1)*cost;
+                        if (overshoot < best) { best = overshoot; units = step+1; }
+                    }
+                    value[i] = best;
+                    choice[i] = (unsigned char)units;
                 }
             }
-            value[i] = best;
-            choice[i] = (unsigned char)units;
         }
         double *swap = next;
         next = value;
@@ -171,7 +186,7 @@ static int cover_time_left(PRIMALtask_t t) {
 /* Cutting-plane master for nonnegative resource prices. Its output
  * ranks plans for the heuristic. It is never used as a node bound. */
 static void cover_prices(PRIMALtask_t t, const CoverModel *p, CoverWorkspace *w,
-                          double *best_price) {
+                          double *best_price, int rounds) {
     int m = p->demands, n = p->resources;
     PRIMALtask_t lp = NULL;
     if (PRIMAL_maketask(t->env, 0, 0, &lp) || PRIMAL_appendvars(lp, n+m)) goto done;
@@ -187,7 +202,7 @@ static void cover_prices(PRIMALtask_t t, const CoverModel *p, CoverWorkspace *w,
 
     double price[COVER_RESOURCES] = {0}, theta[COVER_DEMANDS] = {0};
     double best_bound = -INFINITY;
-    for (int round = 0; round < COVER_PRICE_ROUNDS && cover_time_left(t); round++) {
+    for (int round = 0; round < rounds && cover_time_left(t); round++) {
         double value = 0.0;
         int added = 0;
         for (int r = 0; r < m; r++) {
@@ -219,7 +234,7 @@ static void cover_prices(PRIMALtask_t t, const CoverModel *p, CoverWorkspace *w,
             best_bound = value;
             memcpy(best_price, price, (size_t)n * sizeof(*price));
         }
-        if (!added || !cover_time_left(t)) break;
+        if (!added || round+1 == rounds || !cover_time_left(t)) break;
         /* Keep the outer solve's IPM deadline and objective cuts installed. */
         if (opt_routes(lp) != PRIMAL_RES_OK || !lp->has_sol ||
             lp->solsta != PRIMAL_SOL_STA_OPTIMAL) break;
@@ -427,12 +442,16 @@ static int cover_prove_optimum(PRIMALtask_t t, const CoverModel *p, const double
     return proven && cover_time_left(t);
 }
 
-int mip_cover_incumbent(PRIMALtask_t t, const double *lc, const double *uc,
-                         double *lx, double *ux, double *candidate,
-                         double *scratch, double *objective) {
-    if (t->numcon > COVER_MAX_ROWS || t->numvar > COVER_DEMANDS * COVER_RESOURCES ||
-        t->has_qobj || t->has_qcon || t->numcones || t->numbarvar || t->numsos ||
-        t->cbfn || t->progcb || !cover_time_left(t)) return 0;
+static int cover_applicable(PRIMALtask_t t) {
+    return t->numcon > 0 && t->numcon <= COVER_MAX_ROWS &&
+           t->numvar > 0 && t->numvar <= COVER_DEMANDS*COVER_RESOURCES &&
+           !t->has_qobj && !t->has_qcon && !t->numcones && !t->numbarvar && !t->numsos &&
+           !t->cbfn && !t->progcb && cover_time_left(t);
+}
+
+static int cover_incumbent(PRIMALtask_t t, const double *lc, const double *uc,
+                           double *lx, double *ux, double *candidate,
+                           double *scratch, double *objective, int quick) {
     for (int j = 0; j < t->numvar; j++)
         bound_range(t->bkx[j], t->blx[j], t->bux[j], &lx[j], &ux[j]);
     CoverModel p = {0};
@@ -443,7 +462,7 @@ int mip_cover_incumbent(PRIMALtask_t t, const double *lc, const double *uc,
     if (!dp || !choice) { free(dp); free(choice); return 0; }
     CoverWorkspace w = {dp, dp + width, choice};
     double price[COVER_RESOURCES] = {0}, zero[COVER_RESOURCES] = {0};
-    cover_prices(t, &p, &w, price);
+    cover_prices(t, &p, &w, price, quick ? COVER_QUICK_ROUNDS : COVER_PRICE_ROUNDS);
     int order[COVER_DEMANDS];
     for (int r = 0; r < p.demands; r++) {
         int k = r;
@@ -455,7 +474,7 @@ int mip_cover_incumbent(PRIMALtask_t t, const double *lc, const double *uc,
     }
     double best = INFINITY;
     unsigned seed = 42;
-    for (int trial = 0; trial < 14 && cover_time_left(t); trial++) {
+    for (int trial = quick ? 1 : 0; trial < (quick ? 2 : 14) && cover_time_left(t); trial++) {
         if (trial > 3)
             for (int r = p.demands-1; r > 0; r--) {
                 seed = seed * 1664525u + 1013904223u;
@@ -495,5 +514,26 @@ int mip_cover_incumbent(PRIMALtask_t t, const double *lc, const double *uc,
     tlog(t, "MIP: capacity-priced cover incumbent\n");
     if (!cover_prove_optimum(t,&p,candidate)) return 0;
     tlog(t, "MIP: shared-capacity cover optimality certified\n");
+    return 1;
+}
+
+int mip_cover_incumbent(PRIMALtask_t t, const double *lc, const double *uc,
+                         double *lx, double *ux, double *candidate,
+                         double *scratch, double *objective) {
+    return cover_applicable(t) && cover_incumbent(t,lc,uc,lx,ux,candidate,scratch,objective,0);
+}
+
+/* A short search can close the original model before constructing cuts.
+ * The exact proof is required here because there is no B&B tree yet. */
+int mip_cover_solve(PRIMALtask_t t) {
+    if (t->has_warm || t->num_threads > 1 || !cover_applicable(t)) return 0;
+    int n = t->numvar, m = t->numcon;
+    double lc[m], uc[m], lx[n], ux[n], candidate[n], scratch[n], objective;
+    for (int i = 0; i < m; i++) bound_range(t->bkc[i],t->blc[i],t->buc[i],&lc[i],&uc[i]);
+    if (!cover_incumbent(t,lc,uc,lx,ux,candidate,scratch,&objective,1)) return 0;
+    memcpy(t->x,candidate,(size_t)n*sizeof(*candidate));
+    t->pobj = t->dobj = objective;
+    t->has_sol = 1;
+    t->solsta = PRIMAL_SOL_STA_INTEGER_OPTIMAL;
     return 1;
 }
