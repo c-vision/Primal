@@ -428,3 +428,219 @@ int mip_plan_solve(PRIMALtask_t t) {
     tlog(t, "MIP: optimal choice sequence with prefix reserves\n");
     return 1;
 }
+
+enum { CHAIN_STAGES = 12, CHAIN_ROWS = 4*CHAIN_STAGES,
+       CHAIN_COLS = 3*CHAIN_STAGES, CHAIN_MAX = 1024 };
+
+typedef struct {
+    int state, action, slack, low, high, amin, amax;
+    int64_t demand, output, usage, cap, extra;
+    double gain, offset;
+} ChainStage;
+
+typedef struct {
+    double row[CHAIN_ROWS][CHAIN_COLS];
+    double lc[CHAIN_ROWS], uc[CHAIN_ROWS], lx[CHAIN_COLS], ux[CHAIN_COLS];
+    int nz[CHAIN_ROWS], used[CHAIN_ROWS], taken[CHAIN_COLS];
+    int start;
+    ChainStage stage[CHAIN_STAGES];
+} ChainModel;
+
+static int chain_exact(double x) {
+    return fabs(x) <= 100000.0 && trunc(x) == x;
+}
+
+static int chain_range(PRIMALtask_t t, const ChainModel *p, int j, int *l, int *u) {
+    double lo = ceil(p->lx[j]), up = floor(p->ux[j]);
+    if (t->vartype[j] == PRIMAL_VAR_TYPE_INT_BIN) {
+        lo = fmax(lo,0.0);
+        up = fmin(up,1.0);
+    } else if (t->vartype[j] != PRIMAL_VAR_TYPE_INT) return 0;
+    if (!(lo >= 0.0 && lo <= up && up <= CHAIN_MAX)) return 0;
+    *l = (int)lo;
+    *u = (int)up;
+    return 1;
+}
+
+static int chain_start(PRIMALtask_t t, ChainModel *p) {
+    for (int j = 0; j < t->numvar; j++) {
+        if (!chain_exact(t->c[j])) return -1;
+        bound_range(t->bkx[j], t->blx[j], t->bux[j], &p->lx[j], &p->ux[j]);
+        const Col *col = &t->cols[j];
+        for (int q = 0; q < col->nz; q++) {
+            int r = col->sub[q];
+            if (p->row[r][j] != 0.0 || !isfinite(col->val[q]) || col->val[q] == 0.0)
+                return -1;
+            p->row[r][j] = col->val[q];
+            p->nz[r]++;
+        }
+    }
+    int state = -1;
+    for (int i = 0; i < t->numcon; i++) {
+        bound_range(t->bkc[i],t->blc[i],t->buc[i],&p->lc[i],&p->uc[i]);
+        if (!(p->lc[i] <= p->uc[i])) return -1;
+        if (p->lc[i] == -INFINITY && p->uc[i] == INFINITY) {
+            p->used[i] = 1;
+            continue;
+        }
+        if (p->nz[i] != 1 || p->lc[i] != p->uc[i] || !chain_exact(p->lc[i])) continue;
+        if (state >= 0) return -1;
+        for (int j = 0; j < t->numvar; j++) if (p->row[i][j] != 0.0) {
+            double b = p->lc[i] * p->row[i][j];
+            if (fabs(p->row[i][j]) != 1.0 || !(b >= 0.0 && b <= CHAIN_MAX)) return -1;
+            if (t->vartype[j] != PRIMAL_VAR_TYPE_CONT) {
+                int lo, up;
+                if (!chain_range(t,p,j,&lo,&up) || b < lo || b > up) return -1;
+            }
+            p->start = (int)b;
+            state = j;
+            p->used[i] = 1;
+        }
+    }
+    return state;
+}
+
+/* Find local stock capacity, demand and the optional transition, independent
+ * of row or column ordering. All active rows must belong to this chain. */
+static int chain_stage(PRIMALtask_t t, ChainModel *p, int k, int state) {
+    ChainStage *s = &p->stage[k];
+    s->state = state;
+    if (p->taken[state]) return -1;
+    p->taken[state] = 1;
+    if (k == 0) s->low = s->high = p->start;
+    else if (!chain_range(t,p,state,&s->low,&s->high)) return -1;
+    int cap = -1, demand = -1;
+    for (int i = 0; i < t->numcon; i++) {
+        const double *row = p->row[i];
+        if (p->used[i] || p->nz[i] != 2 || p->lc[i] != -INFINITY ||
+            !(row[state] < 0 && chain_exact(row[state]) && chain_exact(p->uc[i]))) continue;
+        for (int j = 0; j < t->numvar; j++) if (j != state && row[j] == 1.0 &&
+            !p->taken[j] && t->vartype[j] == PRIMAL_VAR_TYPE_CONT &&
+            t->c[j] >= 0.0 && chain_exact(p->lx[j]) && p->lx[j] >= 0.0 &&
+            (p->ux[j] == INFINITY || chain_exact(p->ux[j]))) {
+            if (cap >= 0) return -1;
+            s->slack = j;
+            s->cap = -(int64_t)row[state];
+            s->extra = (int64_t)p->uc[i];
+            cap = i;
+        }
+    }
+    if (cap < 0) return -1;
+    p->taken[s->slack] = p->used[cap] = 1;
+    for (int i = 0; i < t->numcon; i++) {
+        const double *row = p->row[i];
+        if (p->used[i] || p->nz[i] != 3 || p->uc[i] != INFINITY ||
+            row[s->slack] != 1.0 || row[state] <= 0.0 ||
+            !chain_exact(row[state]) || !chain_exact(p->lc[i])) continue;
+        for (int j = 0; j < t->numvar; j++) if (!p->taken[j] && row[j] < 0.0 &&
+            chain_exact(row[j]) && chain_range(t,p,j,&s->amin,&s->amax)) {
+            if (demand >= 0) return -1;
+            s->action = j;
+            s->output = (int64_t)row[state];
+            s->usage = -(int64_t)row[j];
+            s->demand = (int64_t)p->lc[i];
+            demand = i;
+        }
+    }
+    if (demand < 0) return -1;
+    p->taken[s->action] = p->used[demand] = 1;
+    int next = -1;
+    for (int i = 0; i < t->numcon; i++) {
+        const double *row = p->row[i];
+        if (p->used[i] || p->nz[i] != 3 || p->lc[i] != p->uc[i] ||
+            !chain_exact(p->lc[i]) || fabs(row[s->action]) != 1.0) continue;
+        double sign = row[s->action], gain = sign*row[state];
+        if (!(gain > 0.0 && gain <= 10.0)) continue;
+        for (int j = 0; j < t->numvar; j++) if (!p->taken[j] && row[j] == -sign) {
+            if (next >= 0) return -1;
+            next = j;
+            s->gain = gain;
+            s->offset = -sign*p->lc[i];
+            p->used[i] = 1;
+        }
+    }
+    return next+1;
+}
+
+static int64_t chain_slack(const ChainModel *p, const ChainStage *s, int state, int a) {
+    int64_t need = s->demand - s->output*state + s->usage*a;
+    int64_t lower = (int64_t)p->lx[s->slack];
+    return need > lower ? need : lower;
+}
+
+static int chain_next(const ChainStage *s, int state, int a, const ChainStage *next) {
+    double target = s->gain*state+a+s->offset;
+    double integer = round(target);
+    /* Enlarge the enumeration around the integer lattice for rounding
+     * in the transition. The final point still has to satisfy the rows. */
+    if (fabs(target-integer) > 1e-8 || integer < next->low || integer > next->high)
+        return -1;
+    return (int)integer;
+}
+
+static int chain_search(PRIMALtask_t t, const ChainModel *p, int count,
+                        double *x, double *value) {
+    int64_t cost[CHAIN_STAGES][CHAIN_MAX+1];
+    int action[CHAIN_STAGES][CHAIN_MAX+1];
+    int work = 0;
+    for (int k = count-1; k >= 0; k--) {
+        const ChainStage *s = &p->stage[k];
+        for (int j = s->low; j <= s->high; j++) {
+            if (!plan_time_left(t)) return 0;
+            int64_t best = INT64_MAX;
+            for (int a = s->amin; a <= s->amax; a++) {
+                if (++work > t->mip_max_nodes || work > 100000) return 0;
+                int64_t z = chain_slack(p,s,j,a);
+                if (z > s->cap*j+s->extra || (double)z > p->ux[s->slack]) continue;
+                int64_t v = (int64_t)t->c[s->state]*j+(int64_t)t->c[s->action]*a+
+                            (int64_t)t->c[s->slack]*z;
+                if (k+1 < count) {
+                    int next = chain_next(s,j,a,&p->stage[k+1]);
+                    if (next < 0 || cost[k+1][next] == INT64_MAX) continue;
+                    v += cost[k+1][next];
+                }
+                if (v < best) { best = v; action[k][j] = a; }
+            }
+            cost[k][j] = best;
+        }
+    }
+    int j = p->start;
+    if (cost[0][j] == INT64_MAX) return 0;
+    *value = t->cfix + (double)cost[0][j];
+    for (int k = 0; k < count; k++) {
+        const ChainStage *s = &p->stage[k];
+        int a = action[k][j];
+        x[s->state] = j;
+        x[s->action] = a;
+        x[s->slack] = (double)chain_slack(p,s,j,a);
+        if (k+1 < count) j = chain_next(s,j,a,&p->stage[k+1]);
+    }
+    return 1;
+}
+
+int mip_chain_solve(PRIMALtask_t t) {
+    int n = t->numvar, count = n/3;
+    if (n%3 || count < 2 || count > CHAIN_STAGES || t->numcon > CHAIN_ROWS ||
+        t->numcon < n || t->has_qobj || t->has_qcon || t->numcones || t->numbarvar ||
+        t->numsos || t->cbfn || t->progcb || t->has_warm || !plan_time_left(t)) return 0;
+    ChainModel p = {0};
+    int state = chain_start(t,&p);
+    if (state < 0) return 0;
+    for (int k = 0; k < count; k++) {
+        int next = chain_stage(t,&p,k,state);
+        if (next < 0 || ((next == 0) != (k+1 == count))) return 0;
+        state = next-1;
+    }
+    for (int i = 0; i < t->numcon; i++) if (!p.used[i]) return 0;
+    for (int j = 0; j < n; j++) if (!p.taken[j]) return 0;
+    double x[CHAIN_COLS], value;
+    double tol = fmin(1e-8,t->mip_tol_feas);
+    if (!chain_search(t,&p,count,x,&value) || !isfinite(value) ||
+        !mip_point_measures(t,p.lx,p.ux,p.lc,p.uc,x,tol,tol) || !plan_time_left(t)) return 0;
+    memcpy(t->x,x,(size_t)n*sizeof(*x));
+    t->pobj = t->dobj = value;
+    t->has_sol = 1;
+    t->solsta = PRIMAL_SOL_STA_INTEGER_OPTIMAL;
+    tlog(t,"MIP: optimal bounded integer state chain\n");
+    return 1;
+}

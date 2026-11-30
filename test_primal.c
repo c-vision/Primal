@@ -23840,8 +23840,66 @@ static void test_t346(void) {
     }
 }
 
+static void t347_trace(void *handle, const char *message) {
+    if (strstr(message,"optimal bounded integer state chain")) *(int *)handle = 1;
+}
+
+/* The next state is 2+a0. Raising a0 from zero to one removes two
+ * units of costly slack in the second stage. An extra row defeats
+ * the chain pattern and forces the ordinary MIP solver. */
+static void test_t347(void) {
+    cur_name = "T347 bounded integer states linked by affine transitions";
+    for (int extra = 0; extra <= 1; extra++) {
+        P p; pbegin(&p);
+        PRIMALtask_t t = p.task;
+        PRIMAL_appendvars(t,6);
+        PRIMAL_appendcons(t,6+extra);
+        PRIMAL_putarow(t,0,1,(int[]){0},(double[]){1.0});
+        PRIMAL_putconbound(t,0,PRIMAL_BK_FX,4.0,4.0);
+        PRIMAL_putarow(t,3,3,(int[]){0,1,3},(double[]){0.5,1.0,-1.0});
+        PRIMAL_putconbound(t,3,PRIMAL_BK_FX,0.0,0.0);
+        PRIMAL_putvarbound(t,3,PRIMAL_BK_RA,2.0,4.0);
+        PRIMAL_putvartype(t,3,PRIMAL_VAR_TYPE_INT);
+        PRIMAL_putcj(t,3,1.0);
+        for (int k = 0; k < 2; k++) {
+            int j = k*3, r = j+1;
+            PRIMAL_putvarbound(t,j+1,PRIMAL_BK_RA,0.0,2.0);
+            PRIMAL_putvartype(t,j+1,PRIMAL_VAR_TYPE_INT);
+            PRIMAL_putcj(t,j+1,1.0);
+            PRIMAL_putvarbound(t,j+2,PRIMAL_BK_LO,0.0,0.0);
+            PRIMAL_putcj(t,j+2,5.0);
+            PRIMAL_putarow(t,r,3,(int[]){j,j+1,j+2},(double[]){2.0,-1.0,1.0});
+            PRIMAL_putconbound(t,r,PRIMAL_BK_LO,7.0-k,0.0);
+            PRIMAL_putarow(t,r+1,2,(int[]){j,j+2},(double[]){-1.0,1.0});
+            PRIMAL_putconbound(t,r+1,PRIMAL_BK_UP,0.0,0.0);
+        }
+        if (extra) {
+            PRIMAL_putarow(t,6,1,(int[]){1},(double[]){1.0});
+            PRIMAL_putconbound(t,6,PRIMAL_BK_LO,2.0,0.0);
+        }
+        int used = 0;
+        PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
+        PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t347_trace);
+        check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"bounded state chain solve");
+        check(used == !extra,"dispatch only for the recognized chain");
+        PRIMALsolstae status = PRIMAL_SOL_STA_UNKNOWN;
+        check_rc(PRIMAL_getsolsta(t,PRIMAL_SOL_ITG,&status),PRIMAL_RES_OK,"integer status");
+        check(status == PRIMAL_SOL_STA_INTEGER_OPTIMAL,"integer optimum");
+        double x[6] = {0}, obj = NAN, con = INFINITY, var = INFINITY, integer = INFINITY;
+        check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITG,x),PRIMAL_RES_OK,"original states");
+        check(fabs(x[1]-(extra ? 2.0 : 1.0)) < 1e-8 &&
+              fabs(x[3]-(extra ? 4.0 : 3.0)) < 1e-8,"known transition");
+        check_rc(PRIMAL_getsolutioninfo(t,PRIMAL_SOL_ITG,&obj,&con,&var,NULL,NULL,&integer,
+                                       NULL,NULL,NULL,NULL,NULL),PRIMAL_RES_OK,"original metric");
+        check(fabs(obj-(extra ? 11.0 : 4.0)) <= 1e-8 &&
+              fmax(con,fmax(var,integer)) <= 1e-8,"known optimum and original feasibility");
+        pend(&p);
+    }
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t347();
     test_t346();
     test_t345();
     test_t344();

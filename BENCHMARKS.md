@@ -594,6 +594,7 @@ Per `infeas_clean_10_10_1`, `weak_clean_10_10_3` e `hinf1`, le
 colonne Primal e Clarabel riportano i risultati del 25 novembre.
 Le righe `clsq_random_32_2_a` e `rt_2x4_3bars` riportano le verifiche
 del 26 novembre. Primal, HiGHS e SCIP su `gt2` sono del 30 novembre.
+Primal, HiGHS e SCIP su `flugpl` sono del 30 novembre.
 La verifica dei timeout
 aggiorna i tempi di Primal su otto istanze e i riferimenti indicati nella
 relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 27 novembre.
@@ -688,7 +689,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | sc50a | netlib | lp | 48 x 50 | **0.0003** | **0.0003** | **0.0003** | 0.0010 | 0.0005 | 0.0016 | -64.5751 |
 | share2b | netlib | lp | 79 x 96 | 0.0012 | 0.0008 | **0.0006** | 0.0024 | 0.0021 | 0.0048 | -415.732 |
 | stocfor1 | netlib | lp | 111 x 117 | 0.0019 | **0.0007** | 0.0009 | 0.0035 | 0.0014 | 0.0045 | -41132 |
-| flugpl | miplib | milp | 18 x 18 | 1.1447 | 0.0408 | N/A | N/A | **0.0066** | 0.0872 | 1.2015e+06 |
+| flugpl | miplib | milp | 18 x 18 | **0.000073** (`INTEGER_OPTIMAL`) | 0.039647 | N/A | N/A | 0.005898 | 0.0872 | 1201500 |
 | p0201 | miplib | milp | 201 x 133 | **0.004542** | 0.514129 | N/A | N/A | 0.297278 | 0.5229 | 7615 |
 | gt2 | miplib | milp | 188 x 29 | **0.009337** (`INTEGER_OPTIMAL`) | 0.025642 | N/A | N/A | 0.015613 | 0.0400 | 21166 |
 | pk1 | miplib | milp | 86 x 45 | TIME_LIMIT (11) | >60s | N/A | N/A | **52.768** | >60s | 11 |
@@ -1378,6 +1379,22 @@ coefficienti originali restituisce il limite lagrangiano
 `933472/45`, che si arrotonda a `20744` per l'obiettivo intero.
 Questa verifica del 24 novembre lasciava un divario di 422 unità.
 [Euristica e formulazione](algorithms/mixed_integer_optimization.md#shared-capacity-integer-covers)
+
+### Verifica MIPLIB flugpl del 2026-11-30
+
+Due serie intercalate da 21 solve a un thread sul MPS originale.
+Si escludono lettura e riscaldamento. La build Primal è `-O2`.
+Il controllo sul MPS ricalcola righe, bounds, integralità e
+obiettivo. Tutti e tre i solver raggiungono l'ottimo e il limite
+1201500 con residui nulli.
+
+| Solver | Prima serie (ms) | Seconda serie (ms) |
+|---|---:|---:|
+| Primal, DP sulla catena di stati | **0.071** | **0.075** |
+| SCIP 10.0.2 | 5.882 | 5.913 |
+| HiGHS 1.15.1 | 39.601 | 39.694 |
+
+[Programmazione dinamica su stati interi](algorithms/mixed_integer_optimization.md#bounded-integer-state-chains)
 
 ### Verifica MIPLIB gt2 del 2026-11-30
 

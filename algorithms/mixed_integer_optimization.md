@@ -301,6 +301,41 @@ available. That unit supplies 5.5 to either row and costs 1. Giving it to
 the second row leaves two items of 2.5 for the first, at cost 2 each.
 The total cost is 5, and both demand rows and the shared stock are feasible.
 
+### Bounded integer state chains
+
+Some planning models have a bounded state $s_k$ and action $a_k$
+at each stage. The initial state is fixed and later states are
+integers. A transition determines the next state by
+$s_{k+1}=r_k s_k+a_k+b_k$. The continuous variable $z_k$ supplies
+local demand through $p_k s_k-q_k a_k+z_k\ge d_k$. Its capacity
+has the form $z_k\le u_k s_k+v_k$.
+
+If the cost of $z_k$ is nonnegative, the cheapest feasible value
+for one state and action is
+$\max(\underline z_k,d_k-p_k s_k+q_k a_k)$.
+The DP discards the action if this value exceeds the stage
+capacity or if the transition has no admissible integer result.
+Writing the resulting local cost as $L_k(s,a)$, its recurrence is
+
+$$
+F_k(s)=\min_{a\text{ admissible at }s}
+\{L_k(s,a)+F_{k+1}(r_k s+a+b_k)\}.
+$$
+
+A backward pass evaluates the recurrence and stores one minimizing
+action per state. A forward pass recovers the full point. For example,
+in `T347`, $s_0=4$ and $s_1=2+a_0$. Choosing $a_0=1$ gives $s_1=3$
+and eliminates two units of costly slack in the second stage.
+
+PRIMAL recognizes this structure by matching the original rows and
+columns, regardless of order. It restricts the route to small bounded
+chains with integer local costs and coefficients. It enumerates
+transitions with a rounding margin and checks the resulting witness
+on the original model. Extra active rows, unsupported bounds or an
+exhausted work budget leave the solve to ordinary branch-and-bound.
+[Implementation](../primal_mip_plan.c) ·
+[MIPLIB comparison](../BENCHMARKS.md#verifica-miplib-flugpl-del-2026-11-30)
+
 ### Binary minimax incumbents
 
 In a balancing model, selecting items creates one residual per criterion.
