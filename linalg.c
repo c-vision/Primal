@@ -1512,29 +1512,40 @@ SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign) {
     return F;
 }
 
-int spqd_factor(SpQd *F, const double *Ax, double regularization) {
+static int spqd_factor_impl(SpQd *F, const double *Ax, double regularization, int equilibrate) {
     if (!F) return -1;
     F->ready = 0;
     if (!Ax || !(regularization >= 0.0) || !isfinite(regularization)) return -1;
     int n = F->n;
-    for (int j = 0; j < n; j++) F->scale[j] = 0.0;
     for (int p = 0; p < F->nz; p++) {
         if (!isfinite(Ax[p])) return -1;
         F->ax[F->map[p]] = Ax[p];
     }
-    for (int j = 0; j < n; j++) for (int p = F->ap[j]; p < F->ap[j+1]; p++) {
-        int i = F->ai[p]; double a = fabs(F->ax[p]);
-        if (a > F->scale[j]) F->scale[j] = a;
-        if (a > F->scale[i]) F->scale[i] = a;
+    if (equilibrate) {
+        for (int j = 0; j < n; j++) F->scale[j] = 0.0;
+        for (int j = 0; j < n; j++) for (int p = F->ap[j]; p < F->ap[j+1]; p++) {
+            int i = F->ai[p]; double a = fabs(F->ax[p]);
+            if (a > F->scale[j]) F->scale[j] = a;
+            if (a > F->scale[i]) F->scale[i] = a;
+        }
+        for (int j = 0; j < n; j++) {
+            double a = F->scale[j];
+            F->scale[j] = a > 0.0 ? 1.0/sqrt(a) : 1.0;
+        }
+    } else {
+        for (int j = 0; j < n; j++) F->scale[j] = 1.0;
     }
-    for (int j = 0; j < n; j++) {
-        double a = F->scale[j]; F->scale[j] = a > 0.0 ? 1.0/sqrt(a) : 1.0;
-        F->count[j] = 0; F->work[j] = 0.0;
-    }
+    memset(F->count,0,(size_t)n*sizeof(*F->count));
+    memset(F->work,0,(size_t)n*sizeof(*F->work));
     for (int k = 0; k < n; k++) {
-        for (int p = F->ap[k]; p < F->ap[k+1]; p++) {
-            int i = F->ai[p];
-            F->work[i] += F->ax[p]*F->scale[i]*F->scale[k];
+        if (equilibrate) {
+            for (int p = F->ap[k]; p < F->ap[k+1]; p++) {
+                int i = F->ai[p];
+                F->work[i] += F->ax[p]*F->scale[i]*F->scale[k];
+            }
+        } else {
+            for (int p = F->ap[k]; p < F->ap[k+1]; p++)
+                F->work[F->ai[p]] += F->ax[p];
         }
         double dk = F->work[k]+F->sign[k]*regularization;
         F->work[k] = 0.0;
@@ -1550,6 +1561,14 @@ int spqd_factor(SpQd *F, const double *Ax, double regularization) {
     }
     F->ready = 1;
     return 0;
+}
+
+int spqd_factor(SpQd *F, const double *Ax, double regularization) {
+    return spqd_factor_impl(F,Ax,regularization,1);
+}
+
+int spqd_factor_unscaled(SpQd *F, const double *Ax) {
+    return spqd_factor_impl(F,Ax,0.0,0);
 }
 
 int spqd_solve(SpQd *F, double *rhs) {

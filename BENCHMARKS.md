@@ -688,7 +688,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | adlittle | netlib | lp | 97 x 56 | **0.0003695** | 0.000645 | 0.000395 | 0.001818 ✗ | 0.0018 | 0.0070 | 225494.96319 |
 | blend | netlib | lp | 83 x 74 | **0.000393** | 0.000726 | 0.000405 | 0.001128 ✗ | 0.0017 | 0.0029 | -30.81214985 |
 | sc50a | netlib | lp | 48 x 50 | **0.000131** | 0.000300 | 0.000177 | 0.000749 ✗ | 0.0005 | 0.0016 | -64.57507706 |
-| share2b | netlib | lp | 79 x 96 | 0.000533 | 0.000797 | **0.000514** | 0.002148 ✗ | 0.0021 | 0.0048 | -415.73224068 |
+| share2b | netlib | lp | 79 x 96 | **0.000508** | 0.000826 | 0.000520 | 0.002163 ✗ | 0.0021 | 0.0048 | -415.73224068 |
 | stocfor1 | netlib | lp | 111 x 117 | **0.000352** | 0.000639 | 0.000617 | 0.004191 ✗ | 0.0014 | 0.0045 | -41131.97621944 |
 | flugpl | miplib | milp | 18 x 18 | **0.000073** (`INTEGER_OPTIMAL`) | 0.039647 | N/A | N/A | 0.005898 | 0.0872 | 1201500 |
 | p0201 | miplib | milp | 201 x 133 | **0.004542** | 0.514129 | N/A | N/A | 0.297278 | 0.5229 | 7615 |
@@ -1160,6 +1160,26 @@ per `1 + |obiettivo|`, è `1.06e-9`. Il calo di tempo è dell'83%
 rispetto alla base e del 21% rispetto al riferimento valido più
 rapido. `CVXQP1_S`, `PRIMAL1`, `DUAL1` e `HS118` confermano il
 risultato KKT delle misure precedenti. [KKT sparso per QP](algorithms/quadratic_programming.md#direct-factorization-of-the-sparse-kkt-system)
+
+### Verifica Netlib share2b del 2026-12-02
+
+Due serie intercalate di 21 misure a un thread, con lo stesso MPS
+e il controllo a `1e-8` sulle unità originali. I tempi riguardano il
+solo solve. Primal riutilizza il fattore simbolico del Gram LP e
+fattorizza il Gram già regolarizzato senza una seconda equilibratura.
+
+| Solver | Prima serie (µs) | Seconda serie (µs) | Residuo massimo | Gap relativo massimo |
+|---|---:|---:|---:|---:|
+| Primal `e77e71d` | 539 | 551 | 6.60e-9 | 1.17e-9 |
+| Primal | **508** | **507** | 6.60e-9 | 1.17e-9 |
+| Clarabel 0.11.1 | 518.0 | 522.5 | 4.74e-11 | 9.80e-13 |
+| HiGHS 1.15.1 | 821.3 | 830.2 | 6.81e-13 | 2.12e-15 |
+| SCS 3.3.1 ✗ | 2155 | 2171 | 1.03e-7 | 1.69e-10 |
+
+Il guadagno sul riferimento valido più rapido è del 2–3% nelle due
+serie. Le cinque vittorie Netlib già pubblicate sono confermate e il
+massimo residuo sui sei casi resta `6.60e-9`.
+[Fattorizzazione delle equazioni normali](algorithms/interior_point.md#sparse-engine-normal-equations)
 
 ### Verifica Netlib LP del 2026-12-02
 

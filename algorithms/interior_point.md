@@ -285,6 +285,10 @@ position that receives each product $A_{ij}\theta_j A_{hj}$. This lets
 `lp_gram_factor` update only stored entries. A product can cancel
 numerically without changing the pattern, so the sparse $LDL^\top$
 factorization reuses its ordering and elimination tree for all iterations.
+The Gram includes $\delta I$ and the LP data already pass through
+the solver's scaling stage. The numeric factor can therefore work
+directly on the positive definite matrix. The augmented QP and
+conic KKT factorizations retain their own equilibration.
 PRIMAL keeps the Cholesky route for systems with a private zero-cost
 column in every row and for failed $LDL^\top$ factorizations or solves.
 [Kernels and storage](linear_algebra.md)

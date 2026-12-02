@@ -709,12 +709,13 @@ static int lp_gram_factor(LpGram *g, const int *Ap, const double *Av,
         for (int q = p; q < Ap[j+1]; q++) g->value[*pair++] += v*Av[q];
     }
     for (int j = 0; j < g->m; j++) g->value[g->diag[j]] += delta;
-    return spqd_factor(g->factor,g->value,0.0);
+    return spqd_factor_unscaled(g->factor,g->value);
 }
 
 typedef struct {
     SpChol *factor, *fallback;
     SpQd *cache;
+    int borrowed;
     int m, n, reduced, eliminated;
     int *map;
     LpBoundRow *bound;
@@ -730,7 +731,7 @@ static void lp_normal_free(LpNormal *F) {
     free(F->map);
     free(F->bound);
     free(F->coupling);
-    free(F);
+    if (!F->borrowed) free(F);
 }
 
 static LpNormal *lp_normal_reduce(const int *Ap, const int *Ai, const double *Av,
@@ -819,19 +820,17 @@ fail:
     return NULL;
 }
 
-static LpNormal *lp_normal_factor(LpGram *gram, const int *Ap, const int *Ai, const double *Av,
+static LpNormal *lp_normal_factor(LpGram *gram, LpNormal *saved,
+                                  const int *Ap, const int *Ai, const double *Av,
                                   const double *theta, int m, int n, double delta,
                                   double *Kd, int *Kp, int *cap, int **Ki, double **Kx,
                                   int **perm, int **pattern, int *pattern_n,
                                   const int *rp, const int *ri, const double *rv) {
     if (!lp_gram_factor(gram,Ap,Av,theta,delta)) {
-        LpNormal *saved = calloc(1,sizeof(*saved));
-        if (saved) {
-            saved->cache = gram->factor;
-            saved->m = m; saved->n = n; saved->delta = delta;
-            saved->Ap = Ap; saved->Ai = Ai; saved->Av = Av; saved->theta = theta;
-            return saved;
-        }
+        *saved = (LpNormal){.borrowed = 1, .cache = gram->factor,
+                           .m = m, .n = n, .delta = delta,
+                           .Ap = Ap, .Ai = Ai, .Av = Av, .theta = theta};
+        return saved;
     }
     LpNormal *F = lp_normal_reduce(Ap, Ai, Av, theta, m, n, delta, rp, ri, rv);
     if (F) return F;
@@ -1041,6 +1040,8 @@ int ipm_solve_std_csc(const int *Aptr, const int *Arow, const double *Aval,
     }
 
     lp_gram_init(&gram,Aptr,Arow,c,m,n);
+    LpNormal saved;
+    int debug = getenv("GMB_DBG") != NULL;
     /* ---------------- starting point ---------------- */
     if (x0) {
         for (int j = 0; j < n; j++)
@@ -1063,12 +1064,12 @@ int ipm_solve_std_csc(const int *Aptr, const int *Arow, const double *Aval,
         LpNormal *L0 = NULL;
         double delta0 = 1e-9;
         for (int tries = 0; tries < 6 && !L0; tries++) {
-            L0 = lp_normal_factor(&gram,Aptr, Arow, Aval, theta, m, n, delta0, Kd, Kp, &kcap, &Ki, &Kx,
+            L0 = lp_normal_factor(&gram,&saved,Aptr, Arow, Aval, theta, m, n, delta0, Kd, Kp, &kcap, &Ki, &Kx,
                           &Kperm, &Kpat, &Kpatn, rptr, ridx, rval);
             if (!L0) delta0 *= 100.0;
         }
         if (!L0) { IPMSP_FREE(); return IPM_SINGULAR; }
-        if (L0->eliminated && getenv("GMB_DBG"))
+        if (L0->eliminated && debug)
             fprintf(stderr, "spipm normal rows=%d reduced=%d\n", m, L0->reduced);
         /* x_hat = 1 + A' u,  (AA'+dI) u = b - A*1 */
         for (int i = 0; i < m; i++) {
@@ -1148,7 +1149,7 @@ int ipm_solve_std_csc(const int *Aptr, const int *Arow, const double *Aval,
             for (int i = 0; i < m; i++) db += b[i] * y[i];
             if (feas_d <= tol_dfeas && db > g_obj_upper) { g_obj_cut_hit = 1; status = IPM_MAXITER; break; }
         }
-        if (getenv("GMB_DBG") && (it % 5 == 0))
+        if (debug && (it % 5 == 0))
             fprintf(stderr, "spipm it=%d feas_p=%.3g feas_d=%.3g gap=%.3g mu=%.3g\n",
                     it, feas_p, feas_d, gap, mu);
         if (feas_p <= tol_pfeas && feas_d <= tol_dfeas && gap <= tol_gap) {
@@ -1168,7 +1169,7 @@ int ipm_solve_std_csc(const int *Aptr, const int *Arow, const double *Aval,
         /* ---- factor K (delta escalated) ---- */
         LpNormal *L = NULL;
         for (int tries = 0; tries < 6 && !L; tries++) {
-            L = lp_normal_factor(&gram,Aptr, Arow, Aval, theta, m, n, delta, Kd, Kp, &kcap, &Ki, &Kx,
+            L = lp_normal_factor(&gram,&saved,Aptr, Arow, Aval, theta, m, n, delta, Kd, Kp, &kcap, &Ki, &Kx,
                          &Kperm, &Kpat, &Kpatn, rptr, ridx, rval);
             if (!L) { delta *= 100.0; if (delta > 1e4) break; }
         }
@@ -1247,7 +1248,7 @@ int ipm_solve_std_csc(const int *Aptr, const int *Arow, const double *Aval,
             if (++no_progress > 5) break;
         } else no_progress = 0;
 
-        if (getenv("GMB_DBG")) {
+        if (debug) {
             double mdy = 0.0, mdx = 0.0, mdz = 0.0;
             for (int i = 0; i < m; i++) { double a = fabs(tmpm[i]); if (a > mdy) mdy = a; }
             for (int j = 0; j < n; j++) { double a = fabs(dxC[j]); if (a > mdx) mdx = a; }

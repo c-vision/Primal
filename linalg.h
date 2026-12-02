@@ -220,6 +220,8 @@ void spldl_free(SpLdl *L);
 typedef struct SpQd SpQd;
 SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign);
 int spqd_factor(SpQd *F, const double *Ax, double regularization);
+/* Numeric refactorization of an already regularized SPD matrix. */
+int spqd_factor_unscaled(SpQd *F, const double *Ax);
 int spqd_solve(SpQd *F, double *rhs);
 void spqd_free(SpQd *F);
 
