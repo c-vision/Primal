@@ -603,8 +603,9 @@ sono del 28 novembre. Primal, Clarabel e Hypatia su `control1` sono del
 29 novembre.
 Per `CVXQP1_S`, `PRIMAL1`, `DUAL1`, `HS118`, `HS21` e `QAFIRO`,
 i tempi di Primal, HiGHS, Clarabel e SCS sono del 29 novembre.
-Le misure aggiornate di `afiro` e quelle di Primal e Clarabel per
-`infeas_clean_10_10_3` sono del 28 novembre.
+Le colonne Primal, HiGHS, Clarabel e SCS dei sei LP Netlib sono del
+2 dicembre. Primal e Clarabel su `infeas_clean_10_10_3` sono del
+28 novembre.
 La riga `ex1223a` usa il confronto ripetuto riportato
 più sotto. Le colonne Primal e Clarabel di `beck751` e `rijc781`
 sono del 28 novembre. Il confronto tra Primal, Clarabel e SCS
@@ -683,12 +684,12 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | DUAL1 | maros-meszaros | qp | 85 x 1 | **0.000259** (`OPTIMAL`) | 0.001060 | 0.001791 | 0.000754 | 0.0784 | 0.0116 | 0.0350129657 |
 | PRIMAL1 | maros-meszaros | qp | 325 x 85 | **0.000311** (`OPTIMAL`) | 0.011438 | 0.002608 | 0.001170 | 0.9942 | 0.1304 | -0.0350129657 |
 | CVXQP1_S | maros-meszaros | qp | 100 x 50 | **0.000433** (`OPTIMAL`) | 0.000863 ✗ | 0.000456 | 0.001229 | 0.1125 | N/A | 11590.71812305 |
-| afiro | netlib | lp | 32 x 27 | **0.000084** | 0.000237 | 0.000093 | 0.000270 | 0.000334 | 0.0018 | -464.75314286 |
-| adlittle | netlib | lp | 97 x 56 | 0.0006 | 0.0007 | **0.0005** | 0.0014 | 0.0018 | 0.0070 | 225495 |
-| blend | netlib | lp | 83 x 74 | 0.0010 | 0.0008 | **0.0005** | 0.0013 | 0.0017 | 0.0029 | -30.8121 |
-| sc50a | netlib | lp | 48 x 50 | **0.0003** | **0.0003** | **0.0003** | 0.0010 | 0.0005 | 0.0016 | -64.5751 |
-| share2b | netlib | lp | 79 x 96 | 0.0012 | 0.0008 | **0.0006** | 0.0024 | 0.0021 | 0.0048 | -415.732 |
-| stocfor1 | netlib | lp | 111 x 117 | 0.0019 | **0.0007** | 0.0009 | 0.0035 | 0.0014 | 0.0045 | -41132 |
+| afiro | netlib | lp | 32 x 27 | **0.0000725** | 0.000234 | 0.000091 | 0.000268 | 0.000334 | 0.0018 | -464.75314286 |
+| adlittle | netlib | lp | 97 x 56 | **0.0003695** | 0.000645 | 0.000395 | 0.001818 ✗ | 0.0018 | 0.0070 | 225494.96319 |
+| blend | netlib | lp | 83 x 74 | **0.000393** | 0.000726 | 0.000405 | 0.001128 ✗ | 0.0017 | 0.0029 | -30.81214985 |
+| sc50a | netlib | lp | 48 x 50 | **0.000131** | 0.000300 | 0.000177 | 0.000749 ✗ | 0.0005 | 0.0016 | -64.57507706 |
+| share2b | netlib | lp | 79 x 96 | 0.000533 | 0.000797 | **0.000514** | 0.002148 ✗ | 0.0021 | 0.0048 | -415.73224068 |
+| stocfor1 | netlib | lp | 111 x 117 | **0.000352** | 0.000639 | 0.000617 | 0.004191 ✗ | 0.0014 | 0.0045 | -41131.97621944 |
 | flugpl | miplib | milp | 18 x 18 | **0.000073** (`INTEGER_OPTIMAL`) | 0.039647 | N/A | N/A | 0.005898 | 0.0872 | 1201500 |
 | p0201 | miplib | milp | 201 x 133 | **0.004542** | 0.514129 | N/A | N/A | 0.297278 | 0.5229 | 7615 |
 | gt2 | miplib | milp | 188 x 29 | **0.009337** (`INTEGER_OPTIMAL`) | 0.025642 | N/A | N/A | 0.015613 | 0.0400 | 21166 |
@@ -1159,6 +1160,32 @@ per `1 + |obiettivo|`, è `1.06e-9`. Il calo di tempo è dell'83%
 rispetto alla base e del 21% rispetto al riferimento valido più
 rapido. `CVXQP1_S`, `PRIMAL1`, `DUAL1` e `HS118` confermano il
 risultato KKT delle misure precedenti. [KKT sparso per QP](algorithms/quadratic_programming.md#direct-factorization-of-the-sparse-kkt-system)
+
+### Verifica Netlib LP del 2026-12-02
+
+Due serie intercalate da 21 prove del solo solve, dopo riscaldamento,
+su un thread e sugli stessi MPS. Le build Primal sono `-O2`. La
+misura indipendente usa le righe e i bound originali per verificare
+fattibilità primale, segni dei moltiplicatori, stazionarietà e gap
+relativo a `1e-8`. Clarabel 0.11.1 usa tolleranze interne `1e-10`
+e `1e-11` su `adlittle` e `stocfor1`. Il residuo con `1e-10`
+su questi due casi superava la soglia del confronto.
+
+| Istanza | Primal `f989f62` (µs) | Primal (µs) | Clarabel (µs) | Residuo massimo Primal | Gap relativo massimo Primal |
+|---|---:|---:|---:|---:|---:|
+| `afiro` | 91 / 82 | **76 / 69** | 95.2 / 87.2 | 2.14e-14 | 6.11e-17 |
+| `adlittle` | 595 / 588 ✗ | **373 / 366** | 396.4 / 394.3 | 3.16e-9 | 6.03e-11 |
+| `blend` | 1012 / 1000 | **393 / 393** | 402.4 / 406.8 | 3.01e-14 | 5.68e-16 |
+| `sc50a` | 307 / 313 | **131 / 131** | 175.8 / 178.8 | 2.85e-14 | 2.19e-16 |
+| `share2b` | 1234 / 1251 | 525 / 541 | **509.7 / 517.5** | 6.60e-9 | 1.17e-9 |
+| `stocfor1` | 1870 / 1861 ✗ | **355 / 349** | 620.0 / 614.4 | 9.10e-13 | 2.66e-16 |
+
+Ogni coppia riporta le mediane delle due serie. La tabella riassuntiva
+e il README riportano la mediana delle due mediane. HiGHS 1.15.1
+rispetta la soglia su tutti e sei i casi. SCS 3.3.1 la rispetta su
+`afiro`. Il residuo originale della base è `2.25e-5` su `adlittle`
+e `1.05e-8` su `stocfor1`. Il margine su `blend` è tra il 2% e il
+4% nelle due serie. [Equazioni normali e recupero della base](algorithms/interior_point.md#sparse-engine-normal-equations)
 
 ### Verifica Netlib afiro del 2026-11-28
 

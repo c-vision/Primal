@@ -259,8 +259,8 @@ time per iteration and $(n+m)^2$ memory.
 
 ### Sparse engine: normal equations
 
-`ipm_solve_std_csc` forms $K=A\Theta A^\top+\delta I$ and factors it with a sparse
-Cholesky (`spchol_*`, [linear algebra](linear_algebra.md)). The weights are
+`ipm_solve_std_csc` forms $K=A\Theta A^\top+\delta I$ and factors it with
+a sparse symmetric factorization. The weights are
 regularized in the manner of Vanderbei,
 
 $$
@@ -276,8 +276,18 @@ positivity shifts. If a
 factorization fails, $\delta$ is multiplied by 100, up to six attempts. The
 fill-reducing ordering of $K$ is computed once per solve and reused while the
 sparsity pattern is unchanged, since $\Theta$ changes only the values. Cost:
-assembly $O(\sum_j k_j^2)$ for $k_j$ nonzeros in column $j$, plus the Cholesky
+assembly $O(\sum_j k_j^2)$ for $k_j$ nonzeros in column $j$, plus the
 factorization, whose fill depends on the structure of $A$.
+
+For small sparse systems, `lp_gram_init` builds the stored triangle of $K$
+from all pairs of nonzeros within each column of $A$. It records the
+position that receives each product $A_{ij}\theta_j A_{hj}$. This lets
+`lp_gram_factor` update only stored entries. A product can cancel
+numerically without changing the pattern, so the sparse $LDL^\top$
+factorization reuses its ordering and elimination tree for all iterations.
+PRIMAL keeps the Cholesky route for systems with a private zero-cost
+column in every row and for failed $LDL^\top$ factorizations or solves.
+[Kernels and storage](linear_algebra.md)
 
 ### Eliminating private bound rows
 
@@ -333,12 +343,39 @@ iteration alone. The last iterate is offered to the same measurement that
 validates a Farkas or recession vector ([certificates](certificates.md)), and
 only a vector that measures is published.
 
-For a solved LP, `PRIMAL_optimize` then calls `intpnt_identify_basis` and
-`intpnt_crossover_cleanup` (`primal_verdict.c`): every variable and row gets a
-status key (basic, at lower, at upper) from the published point, with relative
-tolerance $10^{-7}$, and if the basic set is not a nonsingular basis it is
-repaired with a crash basis. This is a classification of the interior point,
-not a simplex crossover.
+### Recovering a basis in the original coordinates
+
+PRIMAL can recover and verify a basis after solving a small automatic
+or interior-point LP with equality rows. Write the original equations as $Ax-w=0$,
+where $w$ contains row activities and inherits the row bounds. The
+columns of this system are structural columns of $A$ and negative
+coordinate vectors for $w$. The solver ranks them by distance from
+their bounds and magnitude of the corresponding multiplier. It keeps
+a column if it increases the rank. This repairs cases in which the
+interior point suggests too few or too many basic variables.
+
+Let $J$ index the basic structural columns and $I$ the nonbasic
+row activities. Each basic activity $w_i$ simply absorbs its own
+row. The remaining matrix is square, with $|I|=|J|$. Set the
+nonbasic values to bounds and use the same LU factors in two solves,
+
+$$
+A_{I,J}x_J = w_I-A_{I,\bar J}x_{\bar J},
+\qquad
+A_{I,J}^{\top}\pi_I = c_J.
+$$
+
+The dual equation is written for minimization, with $\pi_i=0$ on
+the basic row activities. PRIMAL measures both points against the
+original bounds, rows, stationarity and relative gap before
+publishing them. If a candidate basis gives a feasible dual but
+its basic primal is infeasible, the solver can pair that dual
+with the interior-point primal if the same checks pass. On
+`adlittle`, this keeps the primal and corrects its multipliers.
+Outside this route, PRIMAL assigns status keys from proximity
+to bounds and completes a nonsingular basis using its crash
+procedure. [Implementation](../primal_verdict.c) ·
+[Netlib results](../BENCHMARKS.md#verifica-netlib-lp-del-2026-12-02)
 
 ## Costs, conditioning and failure modes
 

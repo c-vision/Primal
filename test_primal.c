@@ -23897,8 +23897,47 @@ static void test_t347(void) {
     }
 }
 
+/* Independent pairs yield a known optimal basis. Exercise both the
+ * sparse IPM and the original-coordinate crossover and reuse the BAS. */
+static void test_t348(void) {
+    cur_name = "T348 sparse LP crossover on original rows";
+    enum { PAIRS = 40, COLS = 2*PAIRS };
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t,COLS);
+    PRIMAL_appendcons(t,PAIRS);
+    for (int i = 0; i < PAIRS; i++) {
+        int j = 2*i;
+        PRIMAL_putvarbound(t,j,PRIMAL_BK_LO,0.0,0.0);
+        PRIMAL_putvarbound(t,j+1,PRIMAL_BK_LO,0.0,0.0);
+        PRIMAL_putcj(t,j,3.0);
+        PRIMAL_putcj(t,j+1,1.0);
+        PRIMAL_putarow(t,i,2,(int[]){j,j+1},(double[]){1.0,1.0});
+        PRIMAL_putconbound(t,i,PRIMAL_BK_FX,2.0,2.0);
+    }
+    PRIMAL_putintparam(t,PRIMAL_IPAR_OPTIMIZER,PRIMAL_OPTIMIZER_INTPNT);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve sparse LP");
+    PRIMALstakeye skx[COLS];
+    check_rc(PRIMAL_getskx(t,PRIMAL_SOL_BAS,skx),PRIMAL_RES_OK,"recovered basis");
+    int exact = 1;
+    for (int j = 0; j < COLS; j++) exact &= (skx[j] == PRIMAL_SK_BAS) == (j%2 == 1);
+    check(exact,"analytical optimal basis");
+    for (int it = 0; it <= 1; it++) {
+        if (it) check_rc(PRIMAL_solvebasis(t),PRIMAL_RES_OK,"resolve from the basis");
+        double pval = NAN, dval = NAN, pr = INFINITY, pv = INFINITY, dr = INFINITY, dv = INFINITY;
+        check_rc(PRIMAL_getsolutioninfo(t,it ? PRIMAL_SOL_BAS : PRIMAL_SOL_ITR,
+                                       &pval,&pr,&pv,NULL,NULL,NULL,&dval,&dr,&dv,NULL,NULL),
+                 PRIMAL_RES_OK,"original LP metrics");
+        check(fabs(pval-80.0) <= 1e-8 && fabs(pval-dval) <= 1e-8,
+              "analytic objective and gap");
+        check(fmax(fmax(pr,pv),fmax(dr,dv)) <= 1e-8,"original primal-dual feasibility");
+    }
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t348();
     test_t347();
     test_t346();
     test_t345();

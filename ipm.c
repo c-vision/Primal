@@ -630,7 +630,91 @@ typedef struct {
 } LpBoundRow;
 
 typedef struct {
+    SpQd *factor;
+    int m, n, nz;
+    int *pairs, *diag;
+    double *value;
+} LpGram;
+
+static void lp_gram_free(LpGram *g) {
+    spqd_free(g->factor);
+    free(g->pairs); free(g->diag); free(g->value);
+    *g = (LpGram){0};
+}
+
+static void lp_gram_init(LpGram *g, const int *Ap, const int *Ai,
+                         const double *c, int m, int n) {
+    /* Assemble and order only when the symbolic setup is modest.
+     * Dense and large systems retain the existing Schur paths. */
+    if (m <= 0 || m > 160 || n > 300 || Ap[n] > 12*m) return;
+    /* A private zero-cost column in every row favors the existing
+     * bound condensation and numeric Cholesky paths. */
+    unsigned char covered[160] = {0};
+    int rows = 0;
+    for (int j = 0; j < n; j++) if (c[j] == 0.0 && Ap[j+1]-Ap[j] == 1) {
+        int i = Ai[Ap[j]];
+        if (!covered[i]) { covered[i] = 1; rows++; }
+    }
+    if (rows == m) return;
+    int work = 0;
+    for (int j = 0; j < n; j++) {
+        int col = Ap[j+1]-Ap[j];
+        if (col > 140) return;
+        work += col*(col+1)/2;
+        if (work > 20000) return;
+    }
+    int *map = calloc((size_t)m*m,sizeof(*map));
+    int *ptr = malloc(((size_t)m+1)*sizeof(*ptr));
+    int *row = malloc(((size_t)work+m)*sizeof(*row)), *sign = malloc((size_t)m*sizeof(*sign));
+    g->pairs = malloc((size_t)work*sizeof(*g->pairs));
+    g->diag = malloc((size_t)m*sizeof(*g->diag));
+    if (!map || !ptr || !row || !sign || !g->pairs || !g->diag) goto done;
+    for (int j = 0; j < m; j++) map[j*m+j] = 1;
+    for (int j = 0; j < n; j++) for (int p = Ap[j]; p < Ap[j+1]; p++)
+        for (int q = p; q < Ap[j+1]; q++) {
+            int a = Ai[p], b = Ai[q];
+            map[a>=b ? a*m+b : b*m+a] = 1;
+        }
+    for (int j = 0; j < m; j++) {
+        ptr[j] = g->nz; sign[j] = 1;
+        for (int i = 0; i <= j; i++) if (map[j*m+i]) {
+            row[g->nz] = i; map[j*m+i] = g->nz++;
+        }
+        g->diag[j] = map[j*m+j];
+    }
+    ptr[m] = g->nz;
+    work = 0;
+    for (int j = 0; j < n; j++) for (int p = Ap[j]; p < Ap[j+1]; p++)
+        for (int q = p; q < Ap[j+1]; q++) {
+            int a = Ai[p], b = Ai[q];
+            g->pairs[work++] = map[a>=b ? a*m+b : b*m+a];
+        }
+    g->value = malloc((size_t)g->nz*sizeof(*g->value));
+    if (g->value) g->factor = spqd_analyze(m,ptr,row,sign);
+    g->m = m; g->n = n;
+done:
+    free(map); free(ptr); free(row); free(sign);
+    if (!g->factor) lp_gram_free(g);
+}
+
+/* Factor the same upper-triangular pattern at each Newton step. The
+ * pair map preserves the original product and accumulation order. */
+static int lp_gram_factor(LpGram *g, const int *Ap, const double *Av,
+                          const double *theta, double delta) {
+    if (!g->factor) return -1;
+    memset(g->value,0,(size_t)g->nz*sizeof(*g->value));
+    const int *pair = g->pairs;
+    for (int j = 0; j < g->n; j++) for (int p = Ap[j]; p < Ap[j+1]; p++) {
+        double v = Av[p]*theta[j];
+        for (int q = p; q < Ap[j+1]; q++) g->value[*pair++] += v*Av[q];
+    }
+    for (int j = 0; j < g->m; j++) g->value[g->diag[j]] += delta;
+    return spqd_factor(g->factor,g->value,0.0);
+}
+
+typedef struct {
     SpChol *factor, *fallback;
+    SpQd *cache;
     int m, n, reduced, eliminated;
     int *map;
     LpBoundRow *bound;
@@ -735,11 +819,20 @@ fail:
     return NULL;
 }
 
-static LpNormal *lp_normal_factor(const int *Ap, const int *Ai, const double *Av,
+static LpNormal *lp_normal_factor(LpGram *gram, const int *Ap, const int *Ai, const double *Av,
                                   const double *theta, int m, int n, double delta,
                                   double *Kd, int *Kp, int *cap, int **Ki, double **Kx,
                                   int **perm, int **pattern, int *pattern_n,
                                   const int *rp, const int *ri, const double *rv) {
+    if (!lp_gram_factor(gram,Ap,Av,theta,delta)) {
+        LpNormal *saved = calloc(1,sizeof(*saved));
+        if (saved) {
+            saved->cache = gram->factor;
+            saved->m = m; saved->n = n; saved->delta = delta;
+            saved->Ap = Ap; saved->Ai = Ai; saved->Av = Av; saved->theta = theta;
+            return saved;
+        }
+    }
     LpNormal *F = lp_normal_reduce(Ap, Ai, Av, theta, m, n, delta, rp, ri, rv);
     if (F) return F;
     F = calloc(1, sizeof(*F));
@@ -769,8 +862,13 @@ static int lp_normal_full_solve(LpNormal *F, double *rhs) {
 }
 
 static int lp_normal_solve(LpNormal *F, double *rhs) {
-    if (!F->eliminated) return spchol_solve_ord(F->factor, rhs);
+    if (F->cache) {
+        if (spqd_solve(F->cache,rhs) == 0) return 0;
+        F->cache = NULL;
+        return lp_normal_full_solve(F,rhs);
+    }
     if (F->fallback) return spchol_solve_ord(F->fallback, rhs);
+    if (!F->eliminated) return spchol_solve_ord(F->factor, rhs);
     int m = F->m, n = F->n, r = F->reduced;
     double *work = malloc((3*(size_t)m + r) * sizeof(*work));
     if (!work) return lp_normal_full_solve(F, rhs);
@@ -914,11 +1012,12 @@ int ipm_solve_std_csc(const int *Aptr, const int *Arow, const double *Aval,
     int *Kperm = NULL, *Kpat = NULL;   /* cached AMD ordering of K's pattern */
     int Kpatn = -1;
     int memfail = 0;
+    LpGram gram = {0};
     if (!rp || !rd || !tmpn || !tmpm || !dyA || !dxA || !dzA || !dxC || !dzC ||
         !theta || !g || !Ag || !Kd || !rptr || !ridx || !rval || !Kp) memfail = 1;
 
 #define IPMSP_FREE() do { \
-    free(rp); free(rd); free(tmpn); free(tmpm); free(dyA); \
+    lp_gram_free(&gram); free(rp); free(rd); free(tmpn); free(tmpm); free(dyA); \
     free(dxA); free(dzA); free(dxC); free(dzC); free(theta); free(g); \
     free(Ag); free(Kd); free(rptr); free(ridx); free(rval); free(Kp); \
     free(Ki); free(Kx); free(Kperm); free(Kpat); } while (0)
@@ -941,6 +1040,7 @@ int ipm_solve_std_csc(const int *Aptr, const int *Arow, const double *Aval,
         free(fill);
     }
 
+    lp_gram_init(&gram,Aptr,Arow,c,m,n);
     /* ---------------- starting point ---------------- */
     if (x0) {
         for (int j = 0; j < n; j++)
@@ -963,7 +1063,7 @@ int ipm_solve_std_csc(const int *Aptr, const int *Arow, const double *Aval,
         LpNormal *L0 = NULL;
         double delta0 = 1e-9;
         for (int tries = 0; tries < 6 && !L0; tries++) {
-            L0 = lp_normal_factor(Aptr, Arow, Aval, theta, m, n, delta0, Kd, Kp, &kcap, &Ki, &Kx,
+            L0 = lp_normal_factor(&gram,Aptr, Arow, Aval, theta, m, n, delta0, Kd, Kp, &kcap, &Ki, &Kx,
                           &Kperm, &Kpat, &Kpatn, rptr, ridx, rval);
             if (!L0) delta0 *= 100.0;
         }
@@ -1068,7 +1168,7 @@ int ipm_solve_std_csc(const int *Aptr, const int *Arow, const double *Aval,
         /* ---- factor K (delta escalated) ---- */
         LpNormal *L = NULL;
         for (int tries = 0; tries < 6 && !L; tries++) {
-            L = lp_normal_factor(Aptr, Arow, Aval, theta, m, n, delta, Kd, Kp, &kcap, &Ki, &Kx,
+            L = lp_normal_factor(&gram,Aptr, Arow, Aval, theta, m, n, delta, Kd, Kp, &kcap, &Ki, &Kx,
                          &Kperm, &Kpat, &Kpatn, rptr, ridx, rval);
             if (!L) { delta *= 100.0; if (delta > 1e4) break; }
         }

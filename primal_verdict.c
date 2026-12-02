@@ -791,6 +791,237 @@ static void intpnt_identify_basis(PRIMALtask_t t)
     free(act);
 }
 
+typedef struct {
+    int col;
+    double score;
+} LpBasisCandidate;
+
+static int lp_basis_order(const void *pa, const void *pb) {
+    const LpBasisCandidate *a = pa, *b = pb;
+    if (a->score != b->score) return a->score > b->score ? -1 : 1;
+    return a->col-b->col;
+}
+
+/* Given P B = L U, solve U' v = rhs, L' w = v, then y = P' w. */
+static void lp_basis_transpose(const LuFact *f, double *rhs) {
+    int n = f->n;
+    for (int j = 0; j < n; j++) {
+        rhs[j] /= f->lu[j*n+j];
+        for (int i = j+1; i < n; i++) rhs[i] -= f->lu[j*n+i]*rhs[j];
+    }
+    for (int j = n-1; j >= 0; j--)
+        for (int i = 0; i < j; i++) rhs[i] -= f->lu[j*n+i]*rhs[j];
+    for (int j = n-1; j >= 0; j--) {
+        int p = f->piv[j];
+        if (p != j) { double d = rhs[p]; rhs[p] = rhs[j]; rhs[j] = d; }
+    }
+}
+
+/* Rank candidates in primal/dual order, including row activity columns
+ * -e_i. Keep a column only when it increases the rank. */
+static int lp_select_basis(PRIMALtask_t t, const LpBasisCandidate *candidate,
+                           int count, unsigned char *basic) {
+    int m = t->numcon, n = t->numvar, size = 0;
+    double elimination[m][m], work[m];
+    int pivot[m];
+    unsigned char used[m];
+    memset(used,0,sizeof(used));
+    for (int q = 0; q < count && size < m; q++) {
+        int j = candidate[q].col;
+        memset(work,0,sizeof(work));
+        if (j >= n) work[j-n] = -1.0;
+        else {
+            const Col *col = &t->cols[j];
+            for (int k = 0; k < col->nz; k++) work[col->sub[k]] += col->val[k];
+        }
+        double norm = dvec_norm_inf(m,work);
+        for (int k = 0; k < size; k++) {
+            double w = work[pivot[k]];
+            if (w != 0.0) dvec_axpy(m,-w,elimination[k],work);
+        }
+        int p = -1;
+        double largest = 0.0;
+        for (int i = 0; i < m; i++) if (!used[i] && fabs(work[i]) > largest) {
+            largest = fabs(work[i]);
+            p = i;
+        }
+        if (!(largest > 1e-10*fmax(1.0,norm))) continue;
+        double inv = 1.0/work[p];
+        for (int i = 0; i < m; i++) elimination[size][i] = used[i] ? 0.0 : work[i]*inv;
+        elimination[size][p] = 1.0;
+        pivot[size++] = p;
+        used[p] = 1;
+        basic[j] = 1;
+    }
+    return size == m;
+}
+
+static int lp_crossover_publish(PRIMALtask_t t, const double *lo, const double *hi,
+                                const double *x, double *y, int sense) {
+    int m = t->numcon, n = t->numvar;
+    double ptol = fmin(1e-8,t->tol_pfeas), dtol = fmin(1e-8,t->tol_dfeas);
+    double gtol = fmin(1e-8,t->tol_gap), du = t->cfix;
+    double gradient[n], activity[m];
+    for (int i = 0; i < m; i++) {
+        int j = n+i;
+        if (!isfinite(y[i])) return 0;
+        double bound = y[i] > 0.0 ? hi[j] : lo[j];
+        if (!isfinite(bound)) {
+            if (fabs(y[i]) > dtol) return 0;
+            y[i] = 0.0;
+        }
+        if (y[i] != 0.0) du -= sense*y[i]*bound;
+    }
+    for (int j = 0; j < n; j++) {
+        double g = sense*t->c[j];
+        const Col *col = &t->cols[j];
+        for (int k = 0; k < col->nz; k++) g += col->val[k]*y[col->sub[k]];
+        if (!isfinite(g)) return 0;
+        double bound = g > 0.0 ? lo[j] : hi[j];
+        if (!isfinite(bound)) {
+            if (fabs(g) > dtol) return 0;
+            g = 0.0;
+        }
+        gradient[j] = g;
+        if (g != 0.0) du += sense*g*bound;
+    }
+    if (!isfinite(du)) return 0;
+
+    /* A degenerate candidate basis can give a good dual without a
+     * feasible basic primal. In that case also check the IPM point. */
+    for (int choose = 0; choose < 2; choose++) {
+        const double *point = choose ? t->x : x;
+        int valid = 1;
+        double po = t->cfix;
+        memset(activity,0,sizeof(activity));
+        for (int j = 0; j < n; j++) {
+            double u = point[j];
+            if (!isfinite(u) || u < lo[j]-ptol || u > hi[j]+ptol) { valid = 0; break; }
+            po += u*t->c[j];
+            const Col *col = &t->cols[j];
+            for (int k = 0; k < col->nz; k++) activity[col->sub[k]] += col->val[k]*u;
+        }
+        if (!valid) continue;
+        for (int i = 0; i < m; i++)
+            if (!isfinite(activity[i]) || activity[i] < lo[n+i]-ptol ||
+                activity[i] > hi[n+i]+ptol) { valid = 0; break; }
+        if (!valid || !isfinite(po) ||
+            fabs(po-du) > gtol*(1.0+fabs(po)+fabs(du))) continue;
+        if (!choose) memcpy(t->x,x,(size_t)n*sizeof(*x));
+        for (int j = 0; j < n; j++) {
+            t->slx[j] = fmin(0.0,-sense*gradient[j]);
+            t->sux[j] = fmax(0.0,-sense*gradient[j]);
+        }
+        for (int i = 0; i < m; i++) {
+            t->y[i] = sense*y[i];
+            t->slc[i] = fmin(0.0,t->y[i]);
+            t->suc[i] = fmax(0.0,t->y[i]);
+        }
+        t->pobj = po;
+        t->dobj = du;
+        return choose+1;
+    }
+    return 0;
+}
+
+static int lp_crossover(PRIMALtask_t t) {
+    int m = t->numcon, n = t->numvar, cols = n+m;
+    if (m < 20 || m > 160 || n <= 0 || n > 250 ||
+        t->solsta != PRIMAL_SOL_STA_OPTIMAL ||
+        (t->optimizer != PRIMAL_OPTIMIZER_FREE && t->optimizer != PRIMAL_OPTIMIZER_INTPNT))
+        return 0;
+    /* With no fixed rows the proximity basis usually needs no repair. */
+    int eq = 0;
+    while (eq < m && t->bkc[eq] != PRIMAL_BK_FX) eq++;
+    if (eq == m) return 0;
+    int sense = t->sense == PRIMAL_OPTIMIZE_MAXIMIZE ? -1 : 1;
+    double lo[cols], hi[cols], v[cols], z[cols];
+    int rowid[m], colid[n];
+    unsigned char basic[cols];
+    LpBasisCandidate candidates[cols];
+    memset(v,0,sizeof(v));
+    memset(basic,0,sizeof(basic));
+    for (int j = 0; j < n; j++) {
+        const Col *col = &t->cols[j];
+        for (int k = 0; k < col->nz; k++) v[n+col->sub[k]] += col->val[k]*t->x[j];
+        bound_range(t->bkx[j],t->blx[j],t->bux[j],&lo[j],&hi[j]);
+        v[j] = t->x[j];
+        z[j] = fabs(t->slx[j]+t->sux[j]);
+    }
+    for (int i = 0; i < m; i++) {
+        bound_range(t->bkc[i],t->blc[i],t->buc[i],&lo[n+i],&hi[n+i]);
+        z[n+i] = fabs(t->y[i]);
+    }
+    int eligible = 0;
+    for (int j = 0; j < cols; j++) {
+        if (lo[j] == hi[j]) continue;
+        if (!isfinite(v[j]) || !isfinite(z[j])) return 0;
+        double dist = fmin(v[j]-lo[j],hi[j]-v[j]);
+        double score = isinf(dist) ? 1e300 :
+                       (fmax(0.0,dist)/(1.0+fabs(v[j]))+1e-10)/(z[j]+1e-10);
+        candidates[eligible++] = (LpBasisCandidate){j,score};
+    }
+    if (eligible < m) return 0;
+    qsort(candidates,(size_t)eligible,sizeof(*candidates),lp_basis_order);
+    if (!lp_select_basis(t,candidates,eligible,basic)) return 0;
+
+    /* Eliminate the basic row activities and solve on the remaining
+     * rows only. The same factor gives both the primal and the dual. */
+    int nr = 0, nv = 0;
+    for (int i = 0; i < m; i++) rowid[i] = basic[n+i] ? -1 : nr++;
+    for (int j = 0; j < n; j++) colid[j] = basic[j] ? nv++ : -1;
+    if (nr != nv) return 0;
+    double matrix[(size_t)nv*nv+1], primal[m], dual[m], x[n], y[m];
+    memset(matrix,0,sizeof(matrix));
+    memset(primal,0,sizeof(primal));
+    memset(y,0,sizeof(y));
+    for (int j = 0; j < cols; j++) {
+        if (basic[j]) continue;
+        if (isfinite(lo[j]) && (!isfinite(hi[j]) || fabs(v[j]-lo[j]) <= fabs(v[j]-hi[j])))
+            v[j] = lo[j];
+        else if (isfinite(hi[j])) v[j] = hi[j];
+        else return 0;
+        if (j >= n) primal[rowid[j-n]] = v[j];
+    }
+    for (int j = 0; j < n; j++) {
+        const Col *col = &t->cols[j];
+        int c = colid[j];
+        if (c >= 0) dual[c] = sense*t->c[j];
+        for (int k = 0; k < col->nz; k++) {
+            int r = rowid[col->sub[k]];
+            if (r < 0) continue;
+            if (c >= 0) matrix[(size_t)r*nv+c] += col->val[k];
+            else primal[r] -= col->val[k]*v[j];
+        }
+    }
+    if (nv > 0) {
+        LuFact *f = dmat_lu_factor(matrix,nv);
+        if (!f) return 0;
+        dmat_lu_solve(f,primal);
+        lp_basis_transpose(f,dual);
+        dmat_lu_free(f);
+    }
+    for (int j = 0; j < n; j++) x[j] = basic[j] ? primal[colid[j]] : v[j];
+    for (int i = 0; i < m; i++) if (rowid[i] >= 0) y[i] = -dual[rowid[i]];
+    if (!t->skx) {
+        t->skx = malloc((size_t)n*sizeof(*t->skx));
+        if (t->skx) t->skxcap = n;
+    }
+    if (!t->skc) {
+        t->skc = malloc((size_t)m*sizeof(*t->skc));
+        if (t->skc) t->skccap = m;
+    }
+    if (!t->skx || !t->skc) return 0;
+    int certified = lp_crossover_publish(t,lo,hi,x,y,sense);
+    if (getenv("GMB_DBG"))
+        fprintf(stderr,"  [basis] variables=%d verified=%d\n",nv,certified);
+    for (int j = 0; j < n; j++)
+        t->skx[j] = basic[j] ? PRIMAL_SK_BAS : v[j] == hi[j] ? PRIMAL_SK_UPR : PRIMAL_SK_LOW;
+    for (int i = 0; i < m; i++)
+        t->skc[i] = basic[n+i] ? PRIMAL_SK_BAS : v[n+i] == hi[n+i] ? PRIMAL_SK_UPR : PRIMAL_SK_LOW;
+    return 1;
+}
+
 /* Crossover cleanup: the basis identified from the interior point may not be
  * square or non-singular (degenerate LPs). It checks the basis (|basic| == m
  * and B non-singular via LU); if it does not hold, it REBUILDS it with the
@@ -968,8 +1199,10 @@ PRIMALrescodee PRIMAL_optimize(PRIMALtask_t t) {
      * the interior point (declared deviation: no cleanup with the simplex). */
     if (r == PRIMAL_RES_OK && t && t->has_sol && !t->has_qobj && t->has_qcon == 0 &&
         t->numcones == 0 && t->numbarvar == 0) {
-        intpnt_identify_basis(t);
-        intpnt_crossover_cleanup(t);
+        if (!lp_crossover(t)) {
+            intpnt_identify_basis(t);
+            intpnt_crossover_cleanup(t);
+        }
     }
     if (t) { t->last_rc = r; t->opt_time = (double)(clock() - opt_t0) / (double)CLOCKS_PER_SEC; }
     if (getenv("GMB_DBG")) fprintf(stderr, "  [phase] verdict=%.4fs total=%.4fs\n",

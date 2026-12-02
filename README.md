@@ -354,7 +354,7 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **31 verified wins across 49 public instances**. The
+The table covers **35 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
 
@@ -388,7 +388,11 @@ that reached the same verified objective or infeasibility verdict.
 | CVXQP1_S | Maros-Meszaros | QP | 100 x 50 | **0.000433** | 0.000456 (Clarabel) | 11590.71812305 |
 | PRIMAL1 | Maros-Meszaros | QP | 325 x 85 | **0.000311** | 0.001170 (SCS) | -0.0350129657 |
 | DUAL1 | Maros-Meszaros | QP | 85 x 1 | **0.000259** | 0.000754 (SCS) | 0.0350129657 |
-| afiro | Netlib | LP | 32 x 27 | **0.000084** | 0.000093 (Clarabel) | -464.75314286 |
+| afiro | Netlib | LP | 32 x 27 | **0.0000725** | 0.000091 (Clarabel) | -464.75314286 |
+| adlittle | Netlib | LP | 97 x 56 | **0.0003695** | 0.000395 (Clarabel) | 225494.96319 |
+| blend | Netlib | LP | 83 x 74 | **0.000393** | 0.000405 (Clarabel) | -30.81214985 |
+| sc50a | Netlib | LP | 48 x 50 | **0.000131** | 0.000177 (Clarabel) | -64.57507706 |
+| stocfor1 | Netlib | LP | 111 x 117 | **0.000352** | 0.000617 (Clarabel) | -41131.97621944 |
 | infeas_clean_10_10_1 | CBLIB | SDP | 55 x 10 | **0.000010** | 0.003661 (Clarabel) | Infeasible |
 | infeas_clean_10_10_3 | CBLIB | SDP | 55 x 10 | **0.000010** | 0.003182 (Clarabel) | Infeasible |
 
@@ -398,6 +402,7 @@ complete results for all 49 public instances, including reference solver
 statuses and unresolved cases.
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
+[Netlib LP comparison](BENCHMARKS.md#verifica-netlib-lp-del-2026-12-02) ·
 [MIPLIB `flugpl` comparison](BENCHMARKS.md#verifica-miplib-flugpl-del-2026-11-30) ·
 [MIPLIB `gt2` comparison](BENCHMARKS.md#verifica-miplib-gt2-del-2026-11-30) ·
 [CBLIB A- and E-optimal design comparison](BENCHMARKS.md#verifica-cblib-design-a-ed-e-del-2026-11-29) ·
