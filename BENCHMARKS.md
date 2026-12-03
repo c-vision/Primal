@@ -656,12 +656,12 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | clsq_random_32_2_a | cblib | psd+int | 33 x 979 | **0.002406** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 11.626202 | 7.1485454105 |
 | expdesign_A_8_4 | cblib | psd+int | 29 x 134 | **0.001177** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 0.028824 | 5.9368222120 |
 | expdesign_E_8_4 | cblib | psd+int | 26 x 50 | **0.000685** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 0.016068 | -0.3440454473 |
-| syn05m | cblib | exp+int | 24 x 65 | 0.5676 | N/A | N/A | N/A | N/A | **0.0512** | -837.732 |
-| syn10m | cblib | exp+int | 42 x 120 | 6.9118 | N/A | N/A | N/A | N/A | **0.0304** | -1267.35 |
+| syn05m | cblib | exp+int | 24 x 65 | **0.002208** | N/A | N/A | N/A | N/A | 0.059736 | -837.732400898 |
+| syn10m | cblib | exp+int | 42 x 120 | **0.023883** | N/A | N/A | N/A | N/A | 0.034542 | -1267.353550002 |
 | rsyn0805m | cblib | exp+int | 174 x 537 | TIME_LIMIT (−1069.245983) | N/A | N/A | N/A | N/A | **1.9644** | -1296.12 |
 | batchdes | cblib | exp+int | 25 x 73 | **0.000368** | N/A | N/A | N/A | N/A | 0.024116 | 167427.6571147 |
 | ex1223a | cblib | exp+int | 17 x 60 | **0.0110** | N/A | N/A | N/A | N/A | 0.0167 | 4.57958 |
-| synthes2 | cblib | exp+int | 16 x 47 | 0.3661 | N/A | N/A | N/A | N/A | **0.0306** | 73.0353 |
+| synthes2 | cblib | exp+int | 16 x 47 | **0.003786** | N/A | N/A | N/A | N/A | 0.045426 | 73.035312274 |
 | beck751 | cblib | exp | 80 x 59 | **0.000040** | N/A | 0.000347 | 0.0012 | N/A | 0.0038 | 7.50095 |
 | demb761 | cblib | exp | 131 x 93 | **0.000076** (`OPTIMAL`) | N/A | 0.000639 | 0.618028 ✗ | N/A | 0.0043 | 22.310862853 |
 | rijc781 | cblib | exp | 24 x 17 | **0.000027** | N/A | 0.000072 | 0.0002 | N/A | 0.0012 | -4.41429 |
@@ -1160,6 +1160,31 @@ per `1 + |obiettivo|`, è `1.06e-9`. Il calo di tempo è dell'83%
 rispetto alla base e del 21% rispetto al riferimento valido più
 rapido. `CVXQP1_S`, `PRIMAL1`, `DUAL1` e `HS118` confermano il
 risultato KKT delle misure precedenti. [KKT sparso per QP](algorithms/quadratic_programming.md#direct-factorization-of-the-sparse-kkt-system)
+
+### Verifica CBLIB MIP EXP del 2026-12-03
+
+Due serie da 21 solve intercalati per istanza, a un thread, sugli stessi
+CBF originali. I tempi escludono lettura, costruzione e riscaldamento.
+Primal usa `1e-8`. Pajarito 0.8.3 usa HiGHS 1.26.0 a `1e-10` e
+Clarabel 0.11.1 a `1e-11` su `syn05m` e `syn10m`. Per `synthes2`
+il preset valido più rapido usa Clarabel a `1e-10`, passo massimo
+`0.98` ed equilibratura disattivata.
+
+| Istanza | Primal serie 1 / 2 (ms) | Pajarito serie 1 / 2 (ms) | Residuo massimo Primal | Gap relativo massimo Primal |
+|---|---:|---:|---:|---:|
+| `syn05m` | **2.182 / 2.234** | 58.351 / 61.121 | 9.95e-14 | 2.72e-16 |
+| `syn10m` | **23.625 / 24.141** | 33.956 / 35.127 | 9.95e-14 | 3.59e-16 |
+| `synthes2` | **3.824 / 3.748** | 46.106 / 44.745 | 8.32e-9 | 9.38e-14 |
+
+Il controllo indipendente applica `1e-8` ai residui delle righe, dei
+coni e dell'interezza, oltre al gap dal limite dell'obiettivo e allo
+scarto scalato fra solver. Pajarito ha residuo massimo `9.92e-9`,
+gap `1.12e-10` e scarto scalato dell'obiettivo al più `3.15e-9`.
+Su `synthes2` sono stati misurati anche due preset con passo massimo
+`0.95` e tolleranza interna `1e-12`. Le rispettive mediane delle
+due serie sono 47.444 ms con equilibratura e 48.001 ms senza, con
+residui inferiori a `2.10e-10`.
+[Enumerazione delle scelte binarie](algorithms/mixed_integer_optimization.md#small-binary-models-with-unit-exponential-cones)
 
 ### Verifica CBLIB batchdes del 2026-12-03
 

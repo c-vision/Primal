@@ -26,7 +26,7 @@
 PRIMALrescodee optimize_mip(PRIMALtask_t t, int s) {
     int nvar = t->numvar, ncon = t->numcon;
     if (s > 0 && (mip_plan_solve(t) || mip_chain_solve(t) || mip_batch_solve(t) ||
-                  mip_logdet_solve(t) || mip_schur_design_solve(t) ||
+                  mip_exp_enum_solve(t) || mip_logdet_solve(t) || mip_schur_design_solve(t) ||
                   mip_partition_solve(t) || mip_portfolio_solve(t) ||
                   mip_psd_select_solve(t) || mip_cover_solve(t))) {
         tlog(t, "integer optimal solution found\n");

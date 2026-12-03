@@ -23995,8 +23995,89 @@ static void test_t349(void) {
     pend(&p);
 }
 
+static void t350_trace(void *handle, const char *message) {
+    if (strstr(message,"unit exponential enumeration certified")) *(int *)handle = 1;
+}
+
+/* Convexity gives exp(a)+exp(b)>=2 exp((a+b)/2)=4 at binary 0.
+ * The binary-one choice shifts the two arguments apart and adds 0.1. */
+static void test_t350(void) {
+    cur_name = "T350 binary choices with affine unit exponential cones";
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t,7);
+    PRIMAL_appendcons(t,2);
+    for (int k = 0; k < 2; k++) {
+        int h = 3*k;
+        PRIMAL_putvarbound(t,h,PRIMAL_BK_RA,1.0,8.0);
+        PRIMAL_putvarbound(t,h+1,PRIMAL_BK_FX,1.0,1.0);
+        PRIMAL_putvarbound(t,h+2,PRIMAL_BK_RA,0.0,2.0);
+        PRIMAL_putcj(t,h,1.0);
+        PRIMAL_appendcone(t,PRIMAL_CT_PEXP,0,3,(int[]){h,h+1,h+2});
+    }
+    PRIMAL_putvartype(t,6,PRIMAL_VAR_TYPE_INT_BIN);
+    PRIMAL_putvarbound(t,6,PRIMAL_BK_RA,0.0,1.0);
+    PRIMAL_putcj(t,6,0.1);
+    PRIMAL_putarow(t,0,2,(int[]){2,5},(double[]){1.0,1.0});
+    PRIMAL_putconbound(t,0,PRIMAL_BK_FX,log(4.0),log(4.0));
+    PRIMAL_putarow(t,1,2,(int[]){2,6},(double[]){1.0,-0.25});
+    PRIMAL_putconbound(t,1,PRIMAL_BK_FX,log(2.0),log(2.0));
+    int used = 0;
+    PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
+    PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t350_trace);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve binary exponential allocation");
+    check(used,"box support certifies the enumerated optimum");
+    PRIMALsolstae status = PRIMAL_SOL_STA_UNKNOWN;
+    check_rc(PRIMAL_getsolsta(t,PRIMAL_SOL_ITG,&status),PRIMAL_RES_OK,"integer status");
+    check(status == PRIMAL_SOL_STA_INTEGER_OPTIMAL,"integer optimum");
+    double x[7] = {0}, obj = NAN, bound = NAN, pc = INFINITY, pv = INFINITY;
+    double pe = INFINITY, pi = INFINITY;
+    check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITG,x),PRIMAL_RES_OK,"original variables");
+    check(x[6] == 0.0 && fabs(x[2]-log(2.0)) <= 1e-8,"known choice and argument");
+    check_rc(PRIMAL_getsolutioninfo(t,PRIMAL_SOL_ITG,&obj,&pc,&pv,NULL,&pe,&pi,
+                                    NULL,NULL,NULL,NULL,NULL),PRIMAL_RES_OK,"original metrics");
+    check_rc(PRIMAL_getdouinf(t,PRIMAL_DINF_MIO_OBJ_BOUND,&bound),PRIMAL_RES_OK,"global bound");
+    check(fabs(obj-4.0) <= 1e-8 && fabs(obj-bound) <= 1e-8,"analytic objective and bound");
+    check(fmax(fmax(pc,pv),fmax(pe,pi)) <= 1e-8,"original feasibility");
+    pend(&p);
+
+    /* A unit head forces v<=0. The cost 1+b-v gives a finite lower
+     * bound and an unbounded box until the sublevel bounds v below. */
+    pbegin(&p);
+    t = p.task;
+    PRIMAL_appendvars(t,8);
+    PRIMAL_appendcons(t,1);
+    for (int k = 0; k < 2; k++) {
+        int h = 3*k;
+        PRIMAL_putvarbound(t,h,PRIMAL_BK_FX,1.0,1.0);
+        PRIMAL_putvarbound(t,h+1,PRIMAL_BK_FX,1.0,1.0);
+        PRIMAL_putvarbound(t,h+2,k == 0 ? PRIMAL_BK_FR : PRIMAL_BK_FX,0.0,0.0);
+        PRIMAL_appendcone(t,PRIMAL_CT_PEXP,0,3,(int[]){h,h+1,h+2});
+    }
+    PRIMAL_putvartype(t,6,PRIMAL_VAR_TYPE_INT_BIN);
+    PRIMAL_putvarbound(t,6,PRIMAL_BK_RA,0.0,1.0);
+    PRIMAL_putvarbound(t,7,PRIMAL_BK_FR,0.0,0.0);
+    PRIMAL_putcj(t,7,1.0);
+    PRIMAL_putarow(t,0,3,(int[]){2,6,7},(double[]){1.0,-1.0,1.0});
+    PRIMAL_putconbound(t,0,PRIMAL_BK_FX,1.0,1.0);
+    used = 0;
+    PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
+    PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t350_trace);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve with unbounded argument");
+    check(used,"sublevel preserves a global certificate");
+    check_rc(PRIMAL_getsolsta(t,PRIMAL_SOL_ITG,&status),PRIMAL_RES_OK,"sublevel status");
+    check(status == PRIMAL_SOL_STA_INTEGER_OPTIMAL,"sublevel integer optimum");
+    check_rc(PRIMAL_getsolutioninfo(t,PRIMAL_SOL_ITG,&obj,&pc,&pv,NULL,&pe,&pi,
+                                    NULL,NULL,NULL,NULL,NULL),PRIMAL_RES_OK,"sublevel metrics");
+    check_rc(PRIMAL_getdouinf(t,PRIMAL_DINF_MIO_OBJ_BOUND,&bound),PRIMAL_RES_OK,"sublevel bound");
+    check(fabs(obj-1.0) <= 1e-8 && fabs(obj-bound) <= 1e-8,"known sublevel objective and bound");
+    check(fmax(fmax(pc,pv),fmax(pe,pi)) <= 1e-8,"sublevel original feasibility");
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t350();
     test_t349();
     test_t348();
     test_t347();

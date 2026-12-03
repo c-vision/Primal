@@ -354,7 +354,7 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **37 verified wins across 49 public instances**. The
+The table covers **40 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
 
@@ -362,6 +362,9 @@ that reached the same verified objective or infeasibility verdict.
 |---|---|---|---:|---:|---:|---:|
 | ex1223a | CBLIB | exp + int | 17 x 60 | **0.0110** | 0.0167 (Pajarito) | 4.57958 |
 | batchdes | CBLIB | exp + int | 25 x 73 | **0.000368** | 0.024116 (Pajarito) | 167427.6571147 |
+| syn05m | CBLIB | exp + int | 24 x 65 | **0.002208** | 0.059736 (Pajarito) | -837.732400898 |
+| syn10m | CBLIB | exp + int | 42 x 120 | **0.023883** | 0.034542 (Pajarito) | -1267.353550002 |
+| synthes2 | CBLIB | exp + int | 16 x 47 | **0.003786** | 0.045426 (Pajarito) | 73.035312274 |
 | beck751 | CBLIB | exp | 80 x 59 | **0.000040** | 0.000347 (Clarabel) | 7.50095 |
 | demb761 | CBLIB | exp | 131 x 93 | **0.000076** | 0.000639 (Clarabel) | 22.310862853 |
 | rijc781 | CBLIB | exp | 24 x 17 | **0.000027** | 0.000072 (Clarabel) | -4.41429 |
@@ -404,6 +407,7 @@ complete results for all 49 public instances, including reference solver
 statuses and unresolved cases.
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
+[CBLIB binary EXP comparison](BENCHMARKS.md#verifica-cblib-mip-exp-del-2026-12-03) ·
 [CBLIB `batchdes` comparison](BENCHMARKS.md#verifica-cblib-batchdes-del-2026-12-03) ·
 [Netlib `share2b` comparison](BENCHMARKS.md#verifica-netlib-share2b-del-2026-12-02) ·
 [Netlib LP comparison](BENCHMARKS.md#verifica-netlib-lp-del-2026-12-02) ·

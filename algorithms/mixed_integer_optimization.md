@@ -389,6 +389,58 @@ limits this route to at most 12 binary variables and six cost terms.
 [Implementation](../primal_mip_batch.c) ·
 [CBLIB validation](../BENCHMARKS.md#verifica-cblib-batchdes-del-2026-12-03)
 
+### Small binary models with unit exponential cones
+
+A unit-scale primal exponential cone has coordinates $(h,1,v)$ with
+$h\ge e^v$. Fixing the binary variables leaves a continuous convex
+problem. The affine rows often determine one coordinate of a cone.
+For example, $h=2$ gives $v\le\log 2$, and $v=0$ gives $h\ge1$.
+Propagating these bounds through the linear rows can fix more
+variables or detect an empty box before solving a relaxation.
+
+For the remaining cones, every tangent
+
+$$
+h\ge e^{v_0}\bigl(1+v-v_0\bigr)
+$$
+
+is a valid linear relaxation. PRIMAL first solves one LP per assignment
+that survives propagation. It checks each candidate on the original
+model and adds tangents at violated points only for assignments whose
+bounds can still improve the best feasible objective.
+
+The LP provides row multipliers $y$. For a row
+$\ell_i\le (Ax)_i\le u_i$, choose $b_i=u_i$ when $y_i>0$ and
+$b_i=\ell_i$ when $y_i<0$. A multiplier must be zero when its
+chosen side is infinite. For the propagated variable box $D$,
+
+$$
+c_0-\sum_i y_i b_i+\min_{x\in D}(c+A^\top y)^\top x
+\ \le\ \min_{x\text{ feasible}} (c_0+c^\top x).
+$$
+
+Each coordinate of the last minimum uses its lower endpoint for a
+nonnegative coefficient and its upper endpoint for a negative one.
+This accounts for residual reduced costs in the LP multipliers. If an
+objective cutoff $U$ is used to get a finite box, the lower bound for
+the whole assignment is the smaller of $U$ and the bound inside the
+sublevel, since every excluded point costs more than $U$.
+
+As a small example, let $b\in\{0,1\}$, $v_1=\log 2+b/4$,
+$v_2=\log 2-b/4$, and minimize $h_1+h_2+0.1b$ with $h_i\ge e^{v_i}$.
+Propagation gives $h_i\ge2$ for $b=0$, so the point $(h_1,h_2)=(2,2)$
+attains the bound of $4$. For $b=1$ the bound becomes
+$2e^{1/4}+2e^{-1/4}+0.1>4$. The same logic applies when some
+coordinates remain free and the LP supplies the bound.
+
+PRIMAL rounds interval bounds outward and verifies all original rows,
+variable bounds, cones and integrality before publishing an optimum.
+The method can visit $2^k$ assignments for $k$ binary variables.
+It is restricted to at most ten binary variables and eight unit-scale
+exponential cones. An incomplete bound or an unverified point sends
+the model to the general MIP solver.
+[Implementation](../primal_mip_exp_enum.c)
+
 ### Binary minimax incumbents
 
 In a balancing model, selecting items creates one residual per criterion.
