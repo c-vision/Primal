@@ -336,6 +336,59 @@ exhausted work budget leave the solve to ordinary branch-and-bound.
 [Implementation](../primal_mip_plan.c) ·
 [MIPLIB comparison](../BENCHMARKS.md#verifica-miplib-flugpl-del-2026-11-30)
 
+### Two-resource exponential allocation
+
+Consider a production model with two shared resources and a small set of
+binary choices. Fix the binary variables. The remaining setup values $K_i$
+are then known. Each volume $X_i$ must cover both processing times $V_l$
+with lags $s_{il}$. A common budget bounds the weighted exponential
+consumption of the two resources:
+
+$$
+X_i \ge \max(\ell_i,V_1+s_{i1},V_2+s_{i2}),\qquad
+\sum_{l=1}^2 w_l \exp(a_l U_l+b_l V_l) \le B,\qquad
+U_l+K_i\ge d_{il}.
+$$
+
+Assume $w_l>0$, $a_l>0$ and $b_l<0$. The objective is a sum of positive
+terms $c_i\exp(\alpha_i X_i+\beta_i K_i)$ with $\alpha_i>0$.
+Set each $U_l$ to the smallest value allowed by its lower bound and
+the inequalities $U_l+K_i\ge d_{il}$. This reduces budget consumption
+for every pair of processing times. Write
+$z_l=w_l\exp(a_l U_l+b_l V_l)$. A box on $V_l$ becomes an interval
+$[\underline z_l,\overline z_l]$ and increasing $z_l$ reduces $V_l$
+and hence the objective. The search can therefore impose
+$z_1+z_2=B'$, where $B'=\min(B,\overline z_1+\overline z_2)$.
+
+The only free variable is $z_1$ in the interval
+$[\max(\underline z_1,B'-\overline z_2),\min(\overline z_1,B'-\underline z_2)]$.
+For each resource, substituting
+$V_l=(\log z_l-\log w_l-a_lU_l)/b_l$ gives an inverse power
+of $z_l$ in each cost term. The maximum over the two resource terms
+and the term from $\ell_i$ is convex. Their positive weighted sum
+defines a convex function $F$ of $z_1$. Bisection on a subgradient
+locates the minimum. The pointwise maximum of two supporting lines
+lies below $F$, and its minimum over the whole interval bounds the
+optimal cost from below, including at a change of active resource.
+
+For example, consider $\min 3\exp(2X+K)$ with $X\ge V_1,V_2$,
+$\exp(-K-V_1)+\exp(-K-V_2)\le1$ and $K=b\log 2$
+for $b\in\{0,1\}$. Splitting the budget as $z_1=z_2=1/2$
+minimizes the larger processing time and gives $X=\log 2-K$.
+The objectives for $b=0$ and $b=1$ are $12$ and $6$, respectively.
+
+PRIMAL recognizes the pattern from affine equalities, bounds, and
+unit-scale exponential cones. It takes the smallest certified bound
+over the admissible binary assignments, then verifies the lifted point
+against the original model and its gap against that bound. Additional
+constraints can prevent the lift from passing this check. The general
+MIP solver handles such cases. The interval work is linear in the
+number of cost terms per bisection step and the number of assignments
+is exponential in the number of binary variables. The implementation
+limits this route to at most 12 binary variables and six cost terms.
+[Implementation](../primal_mip_batch.c) ·
+[CBLIB validation](../BENCHMARKS.md#verifica-cblib-batchdes-del-2026-12-03)
+
 ### Binary minimax incumbents
 
 In a balancing model, selecting items creates one residual per criterion.

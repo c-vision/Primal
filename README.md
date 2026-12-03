@@ -354,13 +354,14 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **36 verified wins across 49 public instances**. The
+The table covers **37 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
 
 | instance | set | class | vars x cons | Primal median (s) | fastest reference median (s) | result |
 |---|---|---|---:|---:|---:|---:|
 | ex1223a | CBLIB | exp + int | 17 x 60 | **0.0110** | 0.0167 (Pajarito) | 4.57958 |
+| batchdes | CBLIB | exp + int | 25 x 73 | **0.000368** | 0.024116 (Pajarito) | 167427.6571147 |
 | beck751 | CBLIB | exp | 80 x 59 | **0.000040** | 0.000347 (Clarabel) | 7.50095 |
 | demb761 | CBLIB | exp | 131 x 93 | **0.000076** | 0.000639 (Clarabel) | 22.310862853 |
 | rijc781 | CBLIB | exp | 24 x 17 | **0.000027** | 0.000072 (Clarabel) | -4.41429 |
@@ -403,6 +404,7 @@ complete results for all 49 public instances, including reference solver
 statuses and unresolved cases.
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
+[CBLIB `batchdes` comparison](BENCHMARKS.md#verifica-cblib-batchdes-del-2026-12-03) ·
 [Netlib `share2b` comparison](BENCHMARKS.md#verifica-netlib-share2b-del-2026-12-02) ·
 [Netlib LP comparison](BENCHMARKS.md#verifica-netlib-lp-del-2026-12-02) ·
 [MIPLIB `flugpl` comparison](BENCHMARKS.md#verifica-miplib-flugpl-del-2026-11-30) ·

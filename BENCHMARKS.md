@@ -659,7 +659,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | syn05m | cblib | exp+int | 24 x 65 | 0.5676 | N/A | N/A | N/A | N/A | **0.0512** | -837.732 |
 | syn10m | cblib | exp+int | 42 x 120 | 6.9118 | N/A | N/A | N/A | N/A | **0.0304** | -1267.35 |
 | rsyn0805m | cblib | exp+int | 174 x 537 | TIME_LIMIT (−1069.245983) | N/A | N/A | N/A | N/A | **1.9644** | -1296.12 |
-| batchdes | cblib | exp+int | 25 x 73 | 0.6263 | N/A | N/A | N/A | N/A | **0.0170** | 167428 |
+| batchdes | cblib | exp+int | 25 x 73 | **0.000368** | N/A | N/A | N/A | N/A | 0.024116 | 167427.6571147 |
 | ex1223a | cblib | exp+int | 17 x 60 | **0.0110** | N/A | N/A | N/A | N/A | 0.0167 | 4.57958 |
 | synthes2 | cblib | exp+int | 16 x 47 | 0.3661 | N/A | N/A | N/A | N/A | **0.0306** | 73.0353 |
 | beck751 | cblib | exp | 80 x 59 | **0.000040** | N/A | 0.000347 | 0.0012 | N/A | 0.0038 | 7.50095 |
@@ -1160,6 +1160,25 @@ per `1 + |obiettivo|`, è `1.06e-9`. Il calo di tempo è dell'83%
 rispetto alla base e del 21% rispetto al riferimento valido più
 rapido. `CVXQP1_S`, `PRIMAL1`, `DUAL1` e `HS118` confermano il
 risultato KKT delle misure precedenti. [KKT sparso per QP](algorithms/quadratic_programming.md#direct-factorization-of-the-sparse-kkt-system)
+
+### Verifica CBLIB batchdes del 2026-12-03
+
+Due serie di 21 solve intercalati sul CBF originale, a un thread, dopo il
+riscaldamento. I tempi escludono lettura e costruzione dei modelli. Primal
+usa `1e-8`. Pajarito 0.8.3 usa HiGHS 1.26.0 e Clarabel 0.11.1, con
+tolleranza `1e-10` nel master e `1e-11` nelle rilassate coniche.
+
+| Solver | Prima serie (ms) | Seconda serie (ms) | Residuo massimo | Gap relativo massimo |
+|---|---:|---:|---:|---:|
+| Primal | **0.356** | **0.379** | 7.28e-12 | 2.65e-13 |
+| Pajarito | 24.130 | 24.101 | 3.17e-10 | 3.05e-11 |
+
+Il controllo indipendente verifica righe, bound, coni e interezza nel
+CBF originale per tutti i punti, oltre al gap dal limite inferiore.
+Gli obiettivi sono `167427.65711470254` e `167427.65710432868`, con
+scarto scalato `6.20e-11`. Primal è circa 66 volte più rapido sulla
+mediana delle due serie.
+[Riduzione dell'allocazione a un intervallo](algorithms/mixed_integer_optimization.md#two-resource-exponential-allocation)
 
 ### Verifica Netlib share2b del 2026-12-02
 

@@ -23935,8 +23935,69 @@ static void test_t348(void) {
     pend(&p);
 }
 
+static void t349_trace(void *handle, const char *message) {
+    if (strstr(message,"two-resource exponential allocation certified")) *(int *)handle = 1;
+}
+
+/* One volume X covers two processing times. The common capacity is
+ * exp(-z-V0)+exp(-z-V1)<=1, and X>=max(V0,V1). The balanced split
+ * gives X=log(2)-z. The objective 3 exp(2X+z) is minimized at z=log(2). */
+static void test_t349(void) {
+    cur_name = "T349 integer allocation with two exponential resources";
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t,17);
+    PRIMAL_appendcons(t,10);
+    for (int j = 0; j < 17; j++) PRIMAL_putvarbound(t,j,PRIMAL_BK_FR,0.0,0.0);
+    for (int j = 0; j <= 5; j += 3) PRIMAL_putvarbound(t,j,PRIMAL_BK_RA,-4.0,4.0);
+    PRIMAL_putvarbound(t,5,PRIMAL_BK_RA,-4.0,4.0);
+    PRIMAL_putvarbound(t,6,PRIMAL_BK_RA,0.0,1.0);
+    PRIMAL_putvartype(t,6,PRIMAL_VAR_TYPE_INT_BIN);
+    PRIMAL_putcj(t,7,1.0);
+    for (int k = 0; k < 3; k++) {
+        int h = 8+3*k;
+        PRIMAL_putvarbound(t,h+1,PRIMAL_BK_FX,1.0,1.0);
+        PRIMAL_appendcone(t,PRIMAL_CT_PEXP,0,3,(int[]){h,h+1,h+2});
+        int first = k ? 2*k : 0, second = k ? first+1 : 1;
+        double a = k ? 1.0 : 2.0, b = k ? -1.0 : 1.0;
+        PRIMAL_putarow(t,k,3,(int[]){first,second,h+2},(double[]){a,b,-1.0});
+        PRIMAL_putconbound(t,k,PRIMAL_BK_FX,0.0,0.0);
+    }
+    PRIMAL_putarow(t,3,2,(int[]){7,8},(double[]){1.0,-3.0});
+    PRIMAL_putconbound(t,3,PRIMAL_BK_FX,0.0,0.0);
+    PRIMAL_putarow(t,4,2,(int[]){11,14},(double[]){1.0,1.0});
+    PRIMAL_putconbound(t,4,PRIMAL_BK_UP,0.0,1.0);
+    PRIMAL_putarow(t,5,2,(int[]){1,6},(double[]){1.0,-log(2.0)});
+    PRIMAL_putconbound(t,5,PRIMAL_BK_FX,0.0,0.0);
+    for (int k = 0; k < 2; k++) {
+        PRIMAL_putarow(t,6+2*k,2,(int[]){0,3+2*k},(double[]){1.0,-1.0});
+        PRIMAL_putconbound(t,6+2*k,PRIMAL_BK_LO,0.0,0.0);
+        PRIMAL_putarow(t,7+2*k,2,(int[]){2+2*k,1},(double[]){1.0,1.0});
+        PRIMAL_putconbound(t,7+2*k,PRIMAL_BK_LO,0.0,0.0);
+    }
+    int used = 0;
+    PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
+    PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t349_trace);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve discrete two-resource problem");
+    check(used,"closed interval bounds certify the solve");
+    PRIMALsolstae status = PRIMAL_SOL_STA_UNKNOWN;
+    check_rc(PRIMAL_getsolsta(t,PRIMAL_SOL_ITG,&status),PRIMAL_RES_OK,"integer status");
+    check(status == PRIMAL_SOL_STA_INTEGER_OPTIMAL,"integer optimum");
+    double x[17] = {0}, obj = NAN, bound = NAN, pc = INFINITY, pv = INFINITY;
+    double pe = INFINITY, pi = INFINITY;
+    check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITG,x),PRIMAL_RES_OK,"original variables");
+    check(x[6] == 1.0 && fabs(x[0]) <= 1e-8,"known choice and volume");
+    check_rc(PRIMAL_getsolutioninfo(t,PRIMAL_SOL_ITG,&obj,&pc,&pv,NULL,&pe,&pi,
+                                    NULL,NULL,NULL,NULL,NULL),PRIMAL_RES_OK,"original metrics");
+    check_rc(PRIMAL_getdouinf(t,PRIMAL_DINF_MIO_OBJ_BOUND,&bound),PRIMAL_RES_OK,"global bound");
+    check(fabs(obj-6.0) <= 1e-8 && fabs(obj-bound) <= 1e-8,"analytic objective and bound");
+    check(fmax(fmax(pc,pv),fmax(pe,pi)) <= 1e-8,"original feasibility");
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t349();
     test_t348();
     test_t347();
     test_t346();
