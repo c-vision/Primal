@@ -354,7 +354,7 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **45 verified wins across 49 public instances**. The
+The table covers **46 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
 The benchmark report identifies comparisons that use equivalent
@@ -389,6 +389,7 @@ formulations and includes their conversion time.
 | expdesign_E_8_4 | CBLIB | PSD + int | 26 x 50 | **0.000685** | 0.016068 (Pajarito) | -0.3440454473 |
 | port_12_9_3_a_1 | CBLIB | SOC + EXP + PSD + int | 90 x 169 | **0.004568** | 17.246444 (Pajarito) | -0.0332185523 |
 | port_12_9_3_b_1 | CBLIB | SOC + EXP + PSD + int | 91 x 170 | **0.003490** | 6.600786 (Pajarito) | -0.0347049507 |
+| port_16_12_4_b_1 | CBLIB | SOC + EXP + PSD + int | 120 x 232 | **0.086281** | 12.288385 (Clarabel and SLSQP on risk blocks) | -0.0440155425 |
 | clsq_random_32_2_a | CBLIB | PSD + int | 33 x 979 | **0.002406** | 11.626202 (Pajarito) | 7.1485454105 |
 | kpart_diw.15.4.29 | CBLIB | PSD + int | 105 x 255 | **0.002577** | 0.632855 (HiGHS + set partitioning) | -95 |
 | rt_2x4_3bars | CBLIB | PSD + int | 64 x 190 | **0.028783** | 12.899421 (HiGHS + PSD cuts) | 3.0811388301 |

@@ -588,10 +588,11 @@ di tempo, contro il riferimento −1296.12.
 
 ### Confronto per istanza
 
-Le righe `port_*` e `expdesign_D_8_4` riportano
+Le righe `port_12_*` e `expdesign_D_8_4` riportano
 gli esiti, gli obiettivi e i tempi delle verifiche del 25 novembre.
 I tempi di `expdesign_D_12_6`, `expdesign_D_16_8`,
-`kpart_diw.15.4.29`, `rt_2x4_3bars` e `weak_clean_10_10_3` derivano dal
+`kpart_diw.15.4.29`, `rt_2x4_3bars`, `weak_clean_10_10_3` e
+`port_16_12_4_b_1` derivano dal
 confronto su formulazioni equivalenti del 4 dicembre.
 Per `infeas_clean_10_10_1` e `hinf1`, le
 colonne Primal e Clarabel riportano i risultati del 25 novembre.
@@ -650,7 +651,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 |---|---|---|---|---|---|---|---|---|---|---|
 | port_12_9_3_a_1 | cblib | soc+exp+psd+int | 90 x 169 | **0.004568** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 17.246444 | -0.0332185523 |
 | port_12_9_3_b_1 | cblib | soc+exp+psd+int | 91 x 170 | **0.003490** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 6.600786 | -0.0347049507 |
-| port_16_12_4_b_1 | cblib | soc+exp+psd+int | 120 x 232 | 0.090776 (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | — | -0.0440155425 |
+| port_16_12_4_b_1 | cblib | soc+exp+psd+int | 120 x 232 | **0.086281** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 12.288385 (Clarabel + SLSQP per blocchi) | -0.0440155425 |
 | expdesign_D_8_4 | cblib | exp+psd+int | 61 x 148 | **0.000938** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 0.045817 | 0.8433069245 |
 | expdesign_D_12_6 | cblib | exp+psd+int | 127 x 311 | **0.000454** (`INTEGER_OPTIMAL`) | 1.262046 (log-det OA) | N/A | N/A | N/A | 0.009727 (SLSQP + B&B) | -0.5202490151 |
 | expdesign_D_16_8 | cblib | exp+psd+int | 217 x 534 | **0.002083** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 0.041816 (SLSQP + B&B) | 2.9313367330 |
@@ -1178,6 +1179,7 @@ Ogni coppia riporta due mediane di serie intercalate.
 | `expdesign_D_12_6` | **0.458 / 0.449** | 9.841 / 9.614 (SLSQP + branch and bound) | 9 | 8.89e-16 |
 | `expdesign_D_16_8` | **2.091 / 2.074** | 41.879 / 41.752 (SLSQP + branch and bound) | 9 | 9.20e-16 |
 | `rt_2x4_3bars` | **28.757 / 28.808** | 12919.657 / 12879.185 (HiGHS + tagli PSD) | 3 | 7.53e-16 |
+| `port_16_12_4_b_1` | **86.997 / 85.564** | 12591.255 / 11985.515 (Clarabel + SLSQP per blocchi) | 3 | 9.29e-16 |
 | `weak_clean_10_10_3` | **0.008 / 0.009** | 0.922 / 0.979 (Clarabel + riduzione facciale) | 21 | 1.53e-10 |
 
 Per il partizionamento, HiGHS 1.15.1 riceve una variabile binaria
@@ -1201,6 +1203,16 @@ aggiungono le disuguaglianze $v^\top Xv\ge0$ per gli autovettori
 che separano un candidato dal cono PSD. Quando il candidato è
 ammissibile nel CBF, il limite del master chiude il gap relativo
 a `2.51e-14`. Il valore certificato è `3.08113883008`.
+
+Sul portafoglio 16×12×4, il riferimento enumera i supporti
+nei tre blocchi indipendenti e combina i limiti per quota e
+indicatore condiviso. Clarabel risolve i sottoproblemi SOC e PSD.
+Per il blocco entropia SLSQP genera il punto e una tangente
+convessa fornisce il limite inferiore. Il lift soddisfa anche
+il vincolo globale sulla somma dei pesi. Lo scarto scalato
+tra gli obiettivi è `2.42e-10`. I gap relativi sono
+`3.04e-11` per Primal e `2.49e-10` per il riferimento.
+[Separazione dei blocchi](algorithms/mixed_integer_optimization.md#cardinality-constrained-portfolios-with-separate-risk-blocks)
 
 Per lo SDP debolmente inammissibile, due esposizioni con
 coefficienti CBF razionali eliminano rispettivamente le coordinate
