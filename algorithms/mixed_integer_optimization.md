@@ -664,8 +664,10 @@ $$
 The minimum uses only admissible groups. $F_g(\varnothing)=0$,
 and $F_1(U)$ is the cost of one admissible group or $+\infty$.
 Anchoring each chosen group at the first remaining vertex avoids
-counting group permutations. The time bound is $O(k3^n)$ and the
-stored choices take $O(k2^n)$ space.
+counting group permutations. The recursion starts at the full
+vertex set and memoizes a state when removing an admissible group
+first reaches it. The worst-case time is $O(k3^n)$ and the stored
+values and choices take $O(k2^n)$ space.
 
 [`mip_partition_solve`](../primal_mip_partition.c) uses this path for
 small models with explicit pair-to-matrix equalities. It checks every

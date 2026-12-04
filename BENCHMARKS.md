@@ -588,12 +588,15 @@ di tempo, contro il riferimento −1296.12.
 
 ### Confronto per istanza
 
-Le righe `port_*`, `expdesign_D_*` e `kpart_diw.15.4.29` riportano
+Le righe `port_*` e `expdesign_D_8_4` riportano
 gli esiti, gli obiettivi e i tempi delle verifiche del 25 novembre.
-Per `infeas_clean_10_10_1`, `weak_clean_10_10_3` e `hinf1`, le
+I tempi di `expdesign_D_12_6`, `expdesign_D_16_8`,
+`kpart_diw.15.4.29`, `rt_2x4_3bars` e `weak_clean_10_10_3` derivano dal
+confronto su formulazioni equivalenti del 4 dicembre.
+Per `infeas_clean_10_10_1` e `hinf1`, le
 colonne Primal e Clarabel riportano i risultati del 25 novembre.
-Le righe `clsq_random_32_2_a` e `rt_2x4_3bars` riportano le verifiche
-del 26 novembre. Primal, HiGHS e SCIP su `gt2` sono del 30 novembre.
+La riga `clsq_random_32_2_a` riporta la verifica del 26 novembre.
+Primal, HiGHS e SCIP su `gt2` sono del 30 novembre.
 Primal, HiGHS e SCIP su `flugpl` sono del 30 novembre.
 La verifica dei timeout
 aggiorna i tempi di Primal su otto istanze e i riferimenti indicati nella
@@ -643,16 +646,16 @@ Python (`highspy`, `clarabel` 0.11.1, `scs` 3.3.1, `pyscipopt`) tranne
 Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 (subsolver: HiGHS 1.26.0 per l'OA, Clarabel 0.11.1 senza decomposizione cordale).
 
-| instance | set | class | vars x cons | Primal (s) | HiGHS (s) | Clarabel (s) | SCS (s) | SCIP (s) | Pajarito/Hypatia (s) | obj |
+| instance | set | class | vars x cons | Primal (s) | HiGHS (s) | Clarabel (s) | SCS (s) | SCIP (s) | Pajarito/Hypatia/other (s) | obj |
 |---|---|---|---|---|---|---|---|---|---|---|
 | port_12_9_3_a_1 | cblib | soc+exp+psd+int | 90 x 169 | **0.004568** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 17.246444 | -0.0332185523 |
 | port_12_9_3_b_1 | cblib | soc+exp+psd+int | 91 x 170 | **0.003490** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 6.600786 | -0.0347049507 |
 | port_16_12_4_b_1 | cblib | soc+exp+psd+int | 120 x 232 | 0.090776 (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | — | -0.0440155425 |
 | expdesign_D_8_4 | cblib | exp+psd+int | 61 x 148 | **0.000938** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 0.045817 | 0.8433069245 |
-| expdesign_D_12_6 | cblib | exp+psd+int | 127 x 311 | 0.000472 (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | — | -0.5202490151 |
-| expdesign_D_16_8 | cblib | exp+psd+int | 217 x 534 | 0.002238 (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | — | 2.9313367330 |
-| kpart_diw.15.4.29 | cblib | psd+int | 105 x 255 | 0.018999 (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | — | -95 |
-| rt_2x4_3bars | cblib | psd+int | 64 x 190 | 0.030947 (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | — | 3.0811388301 |
+| expdesign_D_12_6 | cblib | exp+psd+int | 127 x 311 | **0.000454** (`INTEGER_OPTIMAL`) | 1.262046 (log-det OA) | N/A | N/A | N/A | 0.009727 (SLSQP + B&B) | -0.5202490151 |
+| expdesign_D_16_8 | cblib | exp+psd+int | 217 x 534 | **0.002083** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 0.041816 (SLSQP + B&B) | 2.9313367330 |
+| kpart_diw.15.4.29 | cblib | psd+int | 105 x 255 | **0.002577** (`INTEGER_OPTIMAL`) | 0.632855 (set partitioning) | N/A | N/A | N/A | — | -95 |
+| rt_2x4_3bars | cblib | psd+int | 64 x 190 | **0.028783** (`INTEGER_OPTIMAL`) | 12.899421 (tagli PSD) | N/A | N/A | N/A | — | 3.0811388301 |
 | clsq_random_32_2_a | cblib | psd+int | 33 x 979 | **0.002406** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 11.626202 | 7.1485454105 |
 | expdesign_A_8_4 | cblib | psd+int | 29 x 134 | **0.001177** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 0.028824 | 5.9368222120 |
 | expdesign_E_8_4 | cblib | psd+int | 26 x 50 | **0.000685** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 0.016068 | -0.3440454473 |
@@ -671,7 +674,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | HMCR-n20-m800 | cblib | pow | 4022 x 3203 | **0.005792** | N/A | fail | 0.104136 | N/A | 10.0290 | 0.0390837 |
 | infeas_clean_10_10_1 | cblib | sdp-infeas | 55 x 10 | **0.000010** (`PRIM_INFEAS`) | N/A | 0.003661 (`PrimalInfeasible`) | >60s | N/A | fail (SLOW_PROGRESS) | infeasible |
 | infeas_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | **0.000010** (`PRIM_INFEAS`) | N/A | 0.003182 (`AlmostPrimalInfeasible`, certificato verificato) | 5.4682 | N/A | fail (SLOW_PROGRESS) | infeasible |
-| weak_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | 0.000010 (`PRIM_INFEAS`) | N/A | 0.007492 (`AlmostSolved`) | >60s | N/A | fail (SLOW_PROGRESS) | infeasible |
+| weak_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | **0.0000085** (`PRIM_INFEAS`) | N/A | 0.000950 (riduzione facciale) | >60s | N/A | fail (SLOW_PROGRESS) | infeasible |
 | control1 | sdplib | sdp | 21 x 70 | **0.003227** (`OPTIMAL`) | N/A | 0.003395 | >60s | N/A | 0.001447 ✗ (Hypatia) | 17.7846267648 |
 | hinf1 | sdplib | sdp | 13 x 41 | 0.001729 (`OPTIMAL`) | N/A | 0.001320 ✗ | 0.1340 ✗ | N/A | 0.0029 ✗ | 2.0326007779 |
 | theta1 | sdplib | sdp | 104 x 1275 | **0.001077** | N/A | 0.507051 ✗ | 0.043496 | N/A | 0.2877 | 23 |
@@ -1160,6 +1163,52 @@ per `1 + |obiettivo|`, è `1.06e-9`. Il calo di tempo è dell'83%
 rispetto alla base e del 21% rispetto al riferimento valido più
 rapido. `CVXQP1_S`, `PRIMAL1`, `DUAL1` e `HS118` confermano il
 risultato KKT delle misure precedenti. [KKT sparso per QP](algorithms/quadratic_programming.md#direct-factorization-of-the-sparse-kkt-system)
+
+### Verifica CBLIB su formulazioni equivalenti del 2026-12-04
+
+I confronti usano i CBF originali per Primal. I riferimenti risolvono
+formulazioni equivalenti e ricostruiscono una risposta verificata nei
+coefficienti originali. I tempi includono trasformazione, solve e
+ricostruzione e sono misurati a un thread, dopo il riscaldamento.
+Ogni coppia riporta due mediane di serie intercalate.
+
+| Istanza | Primal (ms) | Riferimento (ms) | Prove per serie | Residuo massimo dei punti o del certificato di riferimento |
+|---|---:|---:|---:|---:|
+| `kpart_diw.15.4.29` | **2.550 / 2.603** | 595.554 / 670.157 (HiGHS) | 9 | 1.37e-9 |
+| `expdesign_D_12_6` | **0.458 / 0.449** | 9.841 / 9.614 (SLSQP + branch and bound) | 9 | 8.89e-16 |
+| `expdesign_D_16_8` | **2.091 / 2.074** | 41.879 / 41.752 (SLSQP + branch and bound) | 9 | 9.20e-16 |
+| `rt_2x4_3bars` | **28.757 / 28.808** | 12919.657 / 12879.185 (HiGHS + tagli PSD) | 3 | 7.53e-16 |
+| `weak_clean_10_10_3` | **0.008 / 0.009** | 0.922 / 0.979 (Clarabel + riduzione facciale) | 21 | 1.53e-10 |
+
+Per il partizionamento, HiGHS 1.15.1 riceve una variabile binaria
+per gruppo ammissibile, una copertura esatta per vertice e il limite
+di quattro gruppi. Entrambi certificano `-95` con gap zero. La
+DP di Primal visita soltanto i resti raggiungibili, con una mediana
+di 2.577 ms rispetto ai 18.999 ms della verifica precedente.
+[DP di partizione](algorithms/mixed_integer_optimization.md#partitions-encoded-by-a-psd-matrix)
+
+Per i due design, il riferimento usa SLSQP di SciPy 1.18.1 per
+scegliere un punto continuo in ogni box intero. Il limite viene
+dalla massimizzazione della traccia sul box con il vincolo di
+budget. Il lift di Cholesky verifica il CBF originale. Il massimo
+gap relativo è `4.95e-11`. Su `expdesign_D_12_6` anche HiGHS
+con tagli di supporto log-det certifica lo stesso ottimo in
+1.262046 s, mediana di due serie da cinque prove.
+[Limite sul determinante](algorithms/mixed_integer_optimization.md#small-integer-d-optimal-designs)
+
+Su `rt_2x4_3bars`, HiGHS risolve un master intero al quale si
+aggiungono le disuguaglianze $v^\top Xv\ge0$ per gli autovettori
+che separano un candidato dal cono PSD. Quando il candidato è
+ammissibile nel CBF, il limite del master chiude il gap relativo
+a `2.51e-14`. Il valore certificato è `3.08113883008`.
+
+Per lo SDP debolmente inammissibile, due esposizioni con
+coefficienti CBF razionali eliminano rispettivamente le coordinate
+`{0,1}` e `{2,3,4}`. Clarabel 0.11.1 certifica la faccia
+residua con `PrimalInfeasible`. Il raggio normalizzato ha minimo
+autovalore `3.88e-11` e residuo di stazionarietà `1.53e-10`.
+Il CBF diretto mantiene l'esito storico `AlmostSolved` per Clarabel.
+[Certificato per riduzione facciale](algorithms/semidefinite_programming.md#detecting-infeasibility-on-coordinate-faces)
 
 ### Verifica CBLIB MIP EXP del 2026-12-03
 

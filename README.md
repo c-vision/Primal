@@ -354,9 +354,11 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **40 verified wins across 49 public instances**. The
+The table covers **45 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
+The benchmark report identifies comparisons that use equivalent
+formulations and includes their conversion time.
 
 | instance | set | class | vars x cons | Primal median (s) | fastest reference median (s) | result |
 |---|---|---|---:|---:|---:|---:|
@@ -381,11 +383,15 @@ that reached the same verified objective or infeasibility verdict.
 | gt2 | MIPLIB | MILP | 188 x 29 | **0.009337** | 0.015613 (SCIP) | 21166 |
 | flugpl | MIPLIB | MILP | 18 x 18 | **0.000073** | 0.005898 (SCIP) | 1201500 |
 | expdesign_D_8_4 | CBLIB | exp + PSD + int | 61 x 148 | **0.000938** | 0.045817 (Pajarito) | 0.8433069245 |
+| expdesign_D_12_6 | CBLIB | exp + PSD + int | 127 x 311 | **0.000454** | 0.009727 (SLSQP + branch and bound) | -0.5202490151 |
+| expdesign_D_16_8 | CBLIB | exp + PSD + int | 217 x 534 | **0.002083** | 0.041816 (SLSQP + branch and bound) | 2.9313367330 |
 | expdesign_A_8_4 | CBLIB | PSD + int | 29 x 134 | **0.001177** | 0.028824 (Pajarito) | 5.9368222120 |
 | expdesign_E_8_4 | CBLIB | PSD + int | 26 x 50 | **0.000685** | 0.016068 (Pajarito) | -0.3440454473 |
 | port_12_9_3_a_1 | CBLIB | SOC + EXP + PSD + int | 90 x 169 | **0.004568** | 17.246444 (Pajarito) | -0.0332185523 |
 | port_12_9_3_b_1 | CBLIB | SOC + EXP + PSD + int | 91 x 170 | **0.003490** | 6.600786 (Pajarito) | -0.0347049507 |
 | clsq_random_32_2_a | CBLIB | PSD + int | 33 x 979 | **0.002406** | 11.626202 (Pajarito) | 7.1485454105 |
+| kpart_diw.15.4.29 | CBLIB | PSD + int | 105 x 255 | **0.002577** | 0.632855 (HiGHS + set partitioning) | -95 |
+| rt_2x4_3bars | CBLIB | PSD + int | 64 x 190 | **0.028783** | 12.899421 (HiGHS + PSD cuts) | 3.0811388301 |
 | HS21 | Maros-Meszaros | QP | 2 x 1 | **0.0000115** | 0.00002075 (Clarabel) | 0.04 |
 | HS118 | Maros-Meszaros | QP | 15 x 17 | **0.000032** | 0.000078 (Clarabel) | 664.82045 |
 | QAFIRO | Maros-Meszaros | QP | 32 x 27 | **0.000106** | 0.000135 (Clarabel) | -1.5907817939 |
@@ -400,6 +406,7 @@ that reached the same verified objective or infeasibility verdict.
 | stocfor1 | Netlib | LP | 111 x 117 | **0.000352** | 0.000617 (Clarabel) | -41131.97621944 |
 | infeas_clean_10_10_1 | CBLIB | SDP | 55 x 10 | **0.000010** | 0.003661 (Clarabel) | Infeasible |
 | infeas_clean_10_10_3 | CBLIB | SDP | 55 x 10 | **0.000010** | 0.003182 (Clarabel) | Infeasible |
+| weak_clean_10_10_3 | CBLIB | SDP | 55 x 10 | **0.0000085** | 0.000950 (Clarabel + facial reduction) | Infeasible |
 
 Primal timings cover `PRIMAL_optimize` on one thread, excluding file
 reading. The benchmark report gives dates, tolerances, protocols and the
@@ -407,6 +414,7 @@ complete results for all 49 public instances, including reference solver
 statuses and unresolved cases.
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
+[CBLIB comparisons with equivalent formulations](BENCHMARKS.md#verifica-cblib-su-formulazioni-equivalenti-del-2026-12-04) ·
 [CBLIB binary EXP comparison](BENCHMARKS.md#verifica-cblib-mip-exp-del-2026-12-03) ·
 [CBLIB `batchdes` comparison](BENCHMARKS.md#verifica-cblib-batchdes-del-2026-12-03) ·
 [Netlib `share2b` comparison](BENCHMARKS.md#verifica-netlib-share2b-del-2026-12-02) ·

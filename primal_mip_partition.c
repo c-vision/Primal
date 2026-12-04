@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 enum { PART_VERTICES = 16, PART_EDGES = 120, PART_ROWS = 320, PART_GROUPS = 5 };
+static const int64_t partition_inf = INT64_MAX/4;
 
 typedef struct {
     int n, edges, groups;
@@ -157,50 +158,68 @@ static int partition_feasible_blocks(PRIMALtask_t t, const Partition *p,
     return 1;
 }
 
+typedef struct {
+    PRIMALtask_t task;
+    unsigned size, visits;
+    int stopped;
+    const unsigned char *valid;
+    const int64_t *cost;
+    int64_t *memo;
+    uint16_t *pick;
+} PartitionDP;
+
+/* Every partition has exactly one block containing the least remaining
+ * vertex. Evaluate only remainders that arise from an admissible block. */
+static int64_t partition_value(PartitionDP *dp, unsigned mask, int groups) {
+    if (!mask) return 0;
+    if (groups == 1) return dp->valid[mask] ? dp->cost[mask] : partition_inf;
+    size_t index = (size_t)(groups-2)*dp->size+mask;
+    if (dp->pick[index] || dp->memo[index] == partition_inf) return dp->memo[index];
+    if ((++dp->visits & 127u) == 0 && !partition_time_left(dp->task)) {
+        dp->stopped = 1;
+        return partition_inf;
+    }
+
+    unsigned rest = mask & (mask-1u);
+    int64_t best = partition_inf;
+    for (unsigned tail = rest;; tail = (tail-1u) & rest) {
+        unsigned block = mask ^ tail;
+        if (dp->valid[block]) {
+            int64_t value = partition_value(dp,tail,groups-1);
+            if (dp->stopped) return partition_inf;
+            if (value != partition_inf && dp->cost[block]+value < best) {
+                best = dp->cost[block]+value;
+                dp->pick[index] = (uint16_t)block;
+            }
+        }
+        if (!tail) break;
+    }
+    return dp->memo[index] = best;
+}
+
 static int partition_search(PRIMALtask_t t, const Partition *p, int *labels, int64_t *minimum) {
     unsigned size = 1u << p->n;
-    const int64_t inf = INT64_MAX/4;
     unsigned char *valid = malloc(size);
-    int64_t *cost = malloc((size_t)3*size*sizeof(*cost));
-    uint16_t *pick = calloc((size_t)(p->groups+1)*size,sizeof(*pick));
+    int64_t *cost = malloc(size*sizeof(*cost));
+    size_t states = (size_t)(p->groups-1)*size;
+    int64_t *memo = calloc(states ? states : 1,sizeof(*memo));
+    uint16_t *pick = calloc(states ? states : 1,sizeof(*pick));
     int solved = 0;
-    if (!valid || !cost || !pick || !partition_feasible_blocks(t,p,valid,cost)) goto done;
-    int64_t *prev = cost+size, *next = prev+size;
-    cost[0] = prev[0] = 0;
+    if (!valid || !cost || !memo || !pick || !partition_feasible_blocks(t,p,valid,cost)) goto done;
+    cost[0] = 0;
     for (unsigned mask = 1; mask < size; mask++) {
         int i = partition_bit(mask);
         unsigned rest = mask & (mask-1u);
         int64_t value = cost[rest];
         for (int j = i+1; j < p->n; j++) if (rest & (1u << j)) value += p->cost[i*p->n+j];
         cost[mask] = value;
-        prev[mask] = valid[mask] ? value : inf;
-        pick[size+mask] = (uint16_t)mask;
-    }
-    for (int g = 2; g <= p->groups; g++) {
-        next[0] = 0;
-        for (unsigned mask = 1; mask < size; mask++) {
-            if ((mask & 127u) == 0 && !partition_time_left(t)) goto done;
-            unsigned rest = mask & (mask-1u);
-            int64_t best = inf;
-            for (unsigned tail = rest;; tail = (tail-1u) & rest) {
-                unsigned block = mask ^ tail;
-                if (valid[block] && prev[tail] != inf && cost[block]+prev[tail] < best) {
-                    best = cost[block]+prev[tail];
-                    pick[(size_t)g*size+mask] = (uint16_t)block;
-                }
-                if (!tail) break;
-            }
-            next[mask] = best;
-        }
-        int64_t *swap = prev;
-        prev = next;
-        next = swap;
     }
     unsigned remaining = size-1;
-    if (prev[remaining] == inf) goto done;
-    *minimum = prev[remaining];
+    PartitionDP dp = {t,size,0,0,valid,cost,memo,pick};
+    *minimum = partition_value(&dp,remaining,p->groups);
+    if (dp.stopped || *minimum == partition_inf) goto done;
     for (int g = p->groups; remaining && g >= 1; g--) {
-        unsigned block = pick[(size_t)g*size+remaining];
+        unsigned block = g == 1 ? remaining : pick[(size_t)(g-2)*size+remaining];
         if (!block) goto done;
         for (int j = 0; j < p->n; j++) if (block & (1u << j)) labels[j] = g;
         remaining ^= block;
@@ -209,6 +228,7 @@ static int partition_search(PRIMALtask_t t, const Partition *p, int *labels, int
 done:
     free(valid);
     free(cost);
+    free(memo);
     free(pick);
     return solved;
 }
