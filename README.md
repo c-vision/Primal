@@ -355,9 +355,10 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **48 verified wins across 49 public instances**. The
-reference column shows the fastest solver in the repeated comparison
-that reached the same verified objective or infeasibility verdict.
+As of 2026-12-05, the table covers **49 verified wins across 49 public
+instances**. The reference column shows the fastest solver in the
+repeated comparison that reached the same verified objective or
+infeasibility verdict.
 The benchmark report identifies comparisons that use equivalent
 formulations and includes their conversion time.
 
@@ -367,6 +368,7 @@ formulations and includes their conversion time.
 | batchdes | CBLIB | exp + int | 25 x 73 | **0.000368** | 0.024116 (Pajarito) | 167427.6571147 |
 | syn05m | CBLIB | exp + int | 24 x 65 | **0.002208** | 0.059736 (Pajarito) | -837.732400898 |
 | syn10m | CBLIB | exp + int | 42 x 120 | **0.023883** | 0.034542 (Pajarito) | -1267.353550002 |
+| rsyn0805m | CBLIB | exp + int | 174 x 537 | **0.255289** | 0.648245 (HiGHS + outer approximation) | -1296.12060292 |
 | synthes2 | CBLIB | exp + int | 16 x 47 | **0.003786** | 0.045426 (Pajarito) | 73.035312274 |
 | beck751 | CBLIB | exp | 80 x 59 | **0.000040** | 0.000347 (Clarabel) | 7.50095 |
 | demb761 | CBLIB | exp | 131 x 93 | **0.000076** | 0.000639 (Clarabel) | 22.310862853 |
@@ -415,9 +417,10 @@ formulations and includes their conversion time.
 Primal timings cover `PRIMAL_optimize` on one thread, excluding file
 reading. The benchmark report gives dates, tolerances, protocols and the
 complete results for all 49 public instances, including reference solver
-statuses and unresolved cases.
+statuses.
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
+[CBLIB `rsyn0805m` comparison](BENCHMARKS.md#verifica-cblib-rsyn0805m-del-2026-12-05) ·
 [CBLIB comparisons with equivalent formulations](BENCHMARKS.md#verifica-cblib-su-formulazioni-equivalenti-del-2026-12-04) ·
 [CBLIB binary EXP comparison](BENCHMARKS.md#verifica-cblib-mip-exp-del-2026-12-03) ·
 [CBLIB `batchdes` comparison](BENCHMARKS.md#verifica-cblib-batchdes-del-2026-12-03) ·
@@ -438,7 +441,7 @@ statuses and unresolved cases.
 [SDPLIB `qap5` comparison](BENCHMARKS.md#verifica-sdplib-qap5-del-2026-11-28) ·
 [SDPLIB `truss1` comparison](BENCHMARKS.md#verifica-sdplib-truss1-del-2026-11-28) ·
 [Public timeout recheck](BENCHMARKS.md#verifica-dei-timeout-pubblici-del-2026-11-26) ·
-[Latest MIPLIB `pk1` result](BENCHMARKS.md#verifica-di-pk1-del-2026-11-27) ·
+[Latest MIPLIB `pk1` result](BENCHMARKS.md#verifica-miplib-pk1-del-2026-12-04) ·
 [Repeated comparisons](BENCHMARKS.md#vittorie-confermate-sulle-istanze-pubbliche) ·
 [Recent CBLIB results](BENCHMARKS.md#verifica-cblib-selezione-binaria-con-psd-del-2026-11-26)
 

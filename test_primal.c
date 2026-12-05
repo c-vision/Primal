@@ -24122,8 +24122,61 @@ static void test_t351(void) {
     pend(&p);
 }
 
+static void t352_trace(void *handle, const char *message) {
+    if (strstr(message,"gated exponential optimum certified")) *(int *)handle = 1;
+}
+
+/* Either gate permits one logarithmic gain. The second offers log(1.7)
+ * versus log(1.4) for the first. Its gate bound is looser than the
+ * separate limit on the head, so the LP can require a new tangent. */
+static void test_t352(void) {
+    cur_name = "T352 gated exponential cuts and global bound";
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    enum { BITS = 11, BLOCK = 4, VARS = BITS+2*BLOCK };
+    PRIMAL_appendvars(t,VARS);
+    PRIMAL_appendcons(t,5);
+    for (int j=0;j<BITS;j++) {
+        PRIMAL_putvartype(t,j,PRIMAL_VAR_TYPE_INT_BIN);
+        PRIMAL_putvarbound(t,j,PRIMAL_BK_RA,0,1);
+    }
+    for (int k=0;k<2;k++) {
+        int slack=BITS+k*BLOCK,head=slack+1,unit=slack+2,arg=slack+3;
+        PRIMAL_putvarbound(t,slack,PRIMAL_BK_RA,0,k?0.7:0.4);
+        PRIMAL_putvarbound(t,head,PRIMAL_BK_FR,0,0);
+        PRIMAL_putvarbound(t,unit,PRIMAL_BK_FX,1,1);
+        PRIMAL_putvarbound(t,arg,PRIMAL_BK_RA,0,2);
+        PRIMAL_putcj(t,arg,-1.0);
+        PRIMAL_appendcone(t,PRIMAL_CT_PEXP,0,3,(int[]){head,unit,arg});
+        PRIMAL_putarow(t,2*k,2,(int[]){head,slack},(double[]){1.0,-1.0});
+        PRIMAL_putconbound(t,2*k,PRIMAL_BK_FX,1.0,1.0);
+        PRIMAL_putarow(t,2*k+1,2,(int[]){slack,k},(double[]){1.0,k?-3.0:-0.4});
+        PRIMAL_putconbound(t,2*k+1,PRIMAL_BK_UP,0,0);
+    }
+    PRIMAL_putarow(t,4,2,(int[]){0,1},(double[]){1.0,1.0});
+    PRIMAL_putconbound(t,4,PRIMAL_BK_UP,0,1);
+    int used=0;
+    PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
+    PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t352_trace);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve gated exponential model");
+    check(used,"certified integer optimum from incremental cuts");
+    PRIMALsolstae status=PRIMAL_SOL_STA_UNKNOWN;
+    check_rc(PRIMAL_getsolsta(t,PRIMAL_SOL_ITG,&status),PRIMAL_RES_OK,"integer status");
+    check(status==PRIMAL_SOL_STA_INTEGER_OPTIMAL,"global integer optimum");
+    double x[VARS],obj=NAN,bound=NAN,pc=INFINITY,pv=INFINITY,pe=INFINITY,pi=INFINITY;
+    check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITG,x),PRIMAL_RES_OK,"lifted point");
+    check(x[0]==0.0 && x[1]==1.0,"known gate selection");
+    check_rc(PRIMAL_getsolutioninfo(t,PRIMAL_SOL_ITG,&obj,&pc,&pv,NULL,&pe,&pi,
+                                    NULL,NULL,NULL,NULL,NULL),PRIMAL_RES_OK,"original metrics");
+    check_rc(PRIMAL_getdouinf(t,PRIMAL_DINF_MIO_OBJ_BOUND,&bound),PRIMAL_RES_OK,"global bound");
+    check(fabs(obj+log(1.7))<=1e-8 && fabs(obj-bound)<=1e-8,"known objective and bound");
+    check(fmax(fmax(pc,pv),fmax(pe,pi))<=1e-8,"original feasibility");
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t352();
     test_t351();
     test_t350();
     test_t349();

@@ -441,6 +441,60 @@ exponential cones. An incomplete bound or an unverified point sends
 the model to the general MIP solver.
 [Implementation](../primal_mip_exp_enum.c)
 
+### Exponential cones controlled by binary gates
+
+Suppose a model uses a binary variable $b$ to cap a term $u$ in an
+exponential cone. In the unit-scale case, the rows have the form
+
+$$
+h=1+u,\qquad u\le Ub,\qquad h\ge e^v,\qquad b\in\{0,1\},
+$$
+
+where $U>0$ is finite. Thus $b=0$ forces $h\le 1$ and $v\le0$.
+When $b=1$, the largest possible value of $v$ is $\log(1+U)$.
+For a tangent point $a\ge0$, both branches satisfy
+
+$$
+h\ge 1+e^a v+\bigl(e^a(1-a)-1\bigr)b.
+$$
+
+At $b=1$ the right-hand side is the tangent to $e^v$ at $a$.
+At $b=0$, the inequalities $v\le0$ and $e^a\ge1$ give
+$1+e^a v\le1+v\le e^v$. The new row is therefore valid even
+when $b$ is still fractional in the LP relaxation, since it is linear
+and holds on both integer branches. For example, with $U=3$ and
+$a=\log 2$, the row at $b=1$ touches the cone at $(h,v)=(2,\log 2)$.
+At $b=0$ it passes through $(1,0)$ and gives $h\ge0.8$ at $v=-0.1$,
+below $e^{-0.1}\approx0.905$. For a negative tangent point,
+PRIMAL uses the ordinary tangent.
+
+PRIMAL detects the gate in the original rows and starts with nine
+tangents per cone between zero and $\log(1+U)$. Bound propagation,
+fixed variables and affine equality substitutions shrink the LP.
+The substitutions keep a map back to the original coordinates and
+the relaxation includes margins for roundoff.
+
+In the reduced LP, each binary branch tightens one of two existing
+bound rows. This changes a right-hand side and leaves the reduced
+costs intact, so dual simplex can reoptimize from the parent basis.
+If an integer candidate violates a cone, PRIMAL adds a tangent as a
+new row with its slack basic and zero cost. Dual simplex then repairs
+the primal infeasibility. The new row is valid for both branches and
+remains available to subsequent nodes.
+
+For fathoming, PRIMAL projects the dictionary multipliers to the
+required signs and bounds the remaining reduced costs on the node box,
+as in the [preceding section](#small-binary-models-with-unit-exponential-cones).
+An infeasible leaf needs a multiplier that proves no point in its box
+can satisfy the rows. The final incumbent is reconstructed and checked
+against the original rows, bounds, cones and integer requirements.
+The computation can still visit exponentially many nodes. PRIMAL
+limits this route to compact models with up to three gates, and
+falls back to the general MIP solver if the search budget expires or a
+certificate fails verification.
+[Implementation](../primal_mip_gate.c) ·
+[CBLIB validation](../BENCHMARKS.md#verifica-cblib-rsyn0805m-del-2026-12-05)
+
 ### Binary minimax search and cutoff proof
 
 In a balancing model, selecting items creates one residual per criterion.

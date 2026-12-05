@@ -389,6 +389,7 @@ int mip_plan_solve(PRIMALtask_t t);
 int mip_chain_solve(PRIMALtask_t t);
 int mip_batch_solve(PRIMALtask_t t);
 int mip_exp_enum_solve(PRIMALtask_t t);
+int mip_gated_exp_solve(PRIMALtask_t t);
 /* Certifies small integer log-determinant designs from the original cones. */
 int mip_logdet_solve(PRIMALtask_t t);
 int mip_schur_design_solve(PRIMALtask_t t);

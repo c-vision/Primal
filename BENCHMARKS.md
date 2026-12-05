@@ -543,32 +543,27 @@ Residui pubblici e gap relativo sotto 1e-8 in entrambe le serie.
 
 ## 3-quater. Istanze pubbliche
 
-### Stato verificato al 2026-11-28
+### Stato verificato al 2026-12-05
 
-Primal ha ora un verdetto verificato per **22 dei 24 casi** che nella
-rilevazione originale erano rimasti senza risposta. Per gli SDP CBLIB
-inammissibili il verdetto è nel problema, `PRIM_INFEAS`.
+Primal ha un verdetto verificato per **tutti i 24 casi** che erano
+rimasti senza risposta nella rilevazione originale. È il più veloce
+tra i riferimenti verificati per ciascuna delle **49 istanze** nella
+tabella di confronto. Gli SDP CBLIB inammissibili restituiscono
+il verdetto `PRIM_INFEAS`.
 
 | Famiglia | Casi chiusi | Esito aggiornato |
 |---|---|---|
 | SDP SDPLIB | `control1`, `theta1`, `mcp100`, `qap5`, `hinf1` | `OPTIMAL` |
 | SDP CBLIB | `infeas_clean_10_10_1`, `infeas_clean_10_10_3`, `weak_clean_10_10_3` | `PRIM_INFEAS` |
 | Convesso continuo | `PRIMAL1`, `LogExpCR-n20-m400`, `HMCR-n20-m800` | `OPTIMAL` |
-| MIPLIB MILP | `p0201`, `gt2` | `INTEGER_OPTIMAL` |
-| CBLIB misto-intero conico | `expdesign_D_8_4`, `expdesign_D_12_6`, `expdesign_D_16_8` | `INTEGER_OPTIMAL` |
+| MIPLIB MILP | `p0201`, `gt2`, `pk1` | `INTEGER_OPTIMAL` |
+| CBLIB misto-intero conico | `expdesign_D_8_4`, `expdesign_D_12_6`, `expdesign_D_16_8`, `rsyn0805m` | `INTEGER_OPTIMAL` |
 | CBLIB SDP misto-intero | `kpart_diw.15.4.29` | `INTEGER_OPTIMAL` |
 | CBLIB portafogli misti-interi | `port_12_9_3_a_1`, `port_12_9_3_b_1`, `port_16_12_4_b_1` | `INTEGER_OPTIMAL` |
 | CBLIB selezione binaria con PSD | `clsq_random_32_2_a`, `rt_2x4_3bars` | `INTEGER_OPTIMAL` |
 
-Primal prova ora l'ottimo 11 su `pk1` con la ricerca a raggio fissato.
-Resta aperto `rsyn0805m`. La verifica del 26 novembre trova un punto
-a costo −1069.245983 al limite di tempo, contro il riferimento −1296.12.
-
-| Famiglia | Casi aperti |
-|---|---|
-| CBLIB misto-intero conico | `rsyn0805m` |
-
 [Verifica di `pk1`](#verifica-miplib-pk1-del-2026-12-04) ·
+[Verifica di `rsyn0805m`](#verifica-cblib-rsyn0805m-del-2026-12-05) ·
 [Confronto EXP e SDP](#verifica-exp-e-sdp-del-2026-11-28) ·
 [`qap5`](#verifica-sdplib-qap5-del-2026-11-28) ·
 [`truss1`](#verifica-sdplib-truss1-del-2026-11-28) ·
@@ -600,6 +595,7 @@ Primal, HiGHS e SCIP su `flugpl` sono del 30 novembre.
 La verifica dei timeout
 aggiorna i tempi di Primal su otto istanze e i riferimenti indicati nella
 relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 4 dicembre.
+Le colonne Primal, HiGHS e Pajarito di `rsyn0805m` sono del 5 dicembre.
 Le colonne Primal, Clarabel e SCS di `gp_dave_1`, `theta1`, `qap5` e `truss1`
 sono del 28 novembre. Primal, Clarabel e Hypatia su `control1` sono del
 29 novembre.
@@ -660,7 +656,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | expdesign_E_8_4 | cblib | psd+int | 26 x 50 | **0.000685** (`INTEGER_OPTIMAL`) | N/A | N/A | N/A | N/A | 0.016068 | -0.3440454473 |
 | syn05m | cblib | exp+int | 24 x 65 | **0.002208** | N/A | N/A | N/A | N/A | 0.059736 | -837.732400898 |
 | syn10m | cblib | exp+int | 42 x 120 | **0.023883** | N/A | N/A | N/A | N/A | 0.034542 | -1267.353550002 |
-| rsyn0805m | cblib | exp+int | 174 x 537 | TIME_LIMIT (−1069.245983) | N/A | N/A | N/A | N/A | **1.9644** | -1296.12 |
+| rsyn0805m | cblib | exp+int | 174 x 537 | **0.255289** (`INTEGER_OPTIMAL`) | 0.648245 (OA) | N/A | N/A | N/A | 1.913588 (Pajarito) | -1296.12060292 |
 | batchdes | cblib | exp+int | 25 x 73 | **0.000368** | N/A | N/A | N/A | N/A | 0.024116 | 167427.6571147 |
 | ex1223a | cblib | exp+int | 17 x 60 | **0.0110** | N/A | N/A | N/A | N/A | 0.0167 | 4.57958 |
 | synthes2 | cblib | exp+int | 16 x 47 | **0.003786** | N/A | N/A | N/A | N/A | 0.045426 | 73.035312274 |
@@ -747,6 +743,10 @@ La colonna SCS di `HMCR-n20-m800` e la colonna Clarabel di `mcp100`
 riusano i confronti ripetuti del 24 novembre. La colonna SCIP di
 `p0201` riusa il confronto del 25 novembre. I riferimenti per
 `theta1` e `qap5` di quella verifica sono quelli del 19 novembre.
+
+Queste due misure storiche sono superate dalle verifiche di
+[`rsyn0805m` del 5 dicembre](#verifica-cblib-rsyn0805m-del-2026-12-05) e
+[`pk1` del 4 dicembre](#verifica-miplib-pk1-del-2026-12-04).
 
 | Istanza | Tempo (s) | Esito | Obiettivo ammissibile | Violazione massima | Riferimento |
 |---|---:|---|---:|---:|---:|
@@ -1204,6 +1204,36 @@ La sola solve Clarabel diretta conserva l'esito storico fuori
 criterio. Alcune rifiniture davano valori inferiori con pivot
 primali negativi e sono state escluse.
 [Barriera log-det per blocchi affini](algorithms/semidefinite_programming.md#a-log-det-barrier-for-small-affine-blocks)
+
+### Verifica CBLIB rsyn0805m del 2026-12-05
+
+`rsyn0805m` ha tre coni esponenziali di scala unitaria controllati da
+variabili binarie. Primal restituisce `INTEGER_OPTIMAL` sul CBF
+originale, con obiettivo `-1296.1206029198897` e limite inferiore
+`-1296.120602934488`. Il presolve affine reversibile riduce il modello
+a 65 colonne, di cui 30 binarie. Il branch-and-bound riusa le basi del
+simplesso duale tra nodi e aggiunge tagli di supporto quando un punto
+intero viola un cono.
+
+| Confronto | Prove per serie | Primal, mediane (s) | Riferimento, mediane (s) | Residuo massimo del riferimento | Gap relativo del riferimento |
+|---|---:|---:|---:|---:|---:|
+| HiGHS 1.15.1 + approssimazione esterna | 9 | **0.254428 / 0.256149** | 0.646898 / 0.649593 | 1.05e-10 | 4.10e-12 |
+| Pajarito 0.8.3 + HiGHS 1.26.0 + Clarabel 0.11.1 | 5 | **0.258620 / 0.254032** | 1.943259 / 1.883917 | 5.93e-11 | 6.77e-13 |
+
+Ogni confronto usa due serie intercalate a un thread, dopo il
+riscaldamento. Le tabelle principali riportano la mediana delle due
+mediane nel confronto con il riferimento più veloce. Il tempo di Primal
+copre `PRIMAL_optimize`. Quello di HiGHS include la costruzione del
+master intero con 25 tangenti per cono tra 0 e 2.4, la rifinitura LP
+a binarie fissate e un secondo solve del master con tangenti aggiuntive
+per certificare il limite globale. Pajarito risolve il modello conico
+originale e il tempo copre la sola ottimizzazione a caldo.
+
+Un controllo indipendente ricalcola dal CBF vincoli lineari, coni,
+interezza e obiettivo. Per Primal la violazione massima è `1.10e-9`
+e il gap relativo è `5.63e-12`. Lo scarto scalato massimo tra gli
+obiettivi dei tre metodi è `2.63e-11`, entro il criterio comune di
+`1e-8`. [Derivazione dei tagli con attivazione binaria](algorithms/mixed_integer_optimization.md#exponential-cones-controlled-by-binary-gates)
 
 ### Verifica CBLIB su formulazioni equivalenti del 2026-12-04
 
