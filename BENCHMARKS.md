@@ -7,8 +7,8 @@
 
 ## CVXPY end-to-end
 
-Misurato il **2026-12-05** con CVXPY 1.9.4, il pacchetto Python
-`primalsolver` 0.1.9 (motore C 0.1.8) e Clarabel 0.11.1, a un thread.
+Misurato il **2026-12-05** con CVXPY 1.9.4, l'adattatore distribuito in
+`primalsolver` 0.1.10 (motore C 0.1.8) e Clarabel 0.11.1, a un thread.
 Due serie da nove prove per solver, a ordine alternato. Ogni prova
 parte da un nuovo oggetto `Problem`, poi aggiorna un `Parameter` e
 risolve di nuovo lo stesso oggetto. I tempi sono espressi in ms e
@@ -34,8 +34,9 @@ sul modello originale verifica lo stato, il residuo primale (massimo
 `2.80e-9`) entro `1e-8`. Nel QP esponenziale gli argomenti sono
 accoppiati con segno opposto e l'ottimo è in `x=0`.
 
-Dal checkout del [pacchetto Python](https://github.com/c-vision/primalsolver),
-con l'extra `cvxpy` installato:
+Eseguire il comando dal checkout del
+[pacchetto Python](https://github.com/c-vision/primalsolver)
+con l'extra `cvxpy` installato.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 python tools/bench_cvxpy.py --runs 9

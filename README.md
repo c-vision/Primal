@@ -161,11 +161,11 @@ Wheels for macOS, Linux and Windows are on PyPI. Examples are in
 
 ### CVXPY
 
-The optional adapter is available in `primalsolver` 0.1.9 and supports
+The optional adapter is available in `primalsolver` 0.1.10 and supports
 CVXPY 1.9 on Python 3.11 or later.
 
 ```sh
-pip install "primalsolver[cvxpy]>=0.1.9"
+pip install "primalsolver[cvxpy]>=0.1.10"
 ```
 
 ```python
