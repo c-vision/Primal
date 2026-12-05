@@ -10,7 +10,9 @@ itself is the C library documented in the
 [top-level README](../README.md). The public library `libprimal` is **not**
 compiled by this package: it comes prebuilt from
 [`PrimalSolver_jll`](https://github.com/JuliaBinaryWrappers/PrimalSolver_jll.jl),
-so installing the package needs no C compiler.
+so installing the package needs no C compiler. Wrapper 0.1.8 uses the 0.1.8
+native release and supports continuous real PSD constraints through
+`MOI.PositiveSemidefiniteConeTriangle`, including matrix duals.
 
 ## Install
 
@@ -23,6 +25,27 @@ Pkg.add(["JuMP", "PrimalSolver"])
 using JuMP, PrimalSolver
 model = Model(PrimalSolver.Optimizer)
 ```
+
+## Exponential loss with a quadratic penalty
+
+This JuMP model minimizes `exp(x) + exp(-x) + x^2/2`. The exponential cones
+represent the two epigraphs, and the rotated cone imposes `2r >= x^2`.
+
+```julia
+using JuMP, PrimalSolver
+model = Model(PrimalSolver.Optimizer)
+@variable(model, x)
+@variable(model, r)
+@variable(model, t[1:2])
+@constraint(model, [x, 1, t[1]] in MOI.ExponentialCone())
+@constraint(model, [-x, 1, t[2]] in MOI.ExponentialCone())
+@constraint(model, [r, 1, x] in RotatedSecondOrderCone())
+@objective(model, Min, sum(t) + r)
+optimize!(model)
+```
+
+The optimum is `2` at `x = 0`. The JuMP test checks primal and dual feasibility,
+stationarity, complementarity and the duality gap at `1e-8`.
 
 ## Documentation
 

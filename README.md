@@ -3,6 +3,7 @@
 PrimalSolver aims to be an open-source alternative to MOSEK for convex and
 mixed-integer optimization. Its portable C99 core uses only `libc` and `libm`
 and is available through a C API, Python, Julia, and a command-line interface.
+Modeling interfaces include CVXPY, JuMP, YALMIP and AMPL.
 
 One solver covers **LP, convex QP and QCQP, SOCP, SDP, exponential and power
 cones, MILP, MIQP, and mixed-integer conic problems**, including models with
@@ -213,11 +214,25 @@ value(x), value(y), objective_value(model), shadow_price(c)   # (3.5, 0.5, 11.5,
 
 It accepts linear and convex quadratic objectives, linear constraints, binary
 and integer variables, and the second-order, rotated second-order, exponential
-and power cones; JuMP's bridges reformulate the rest. Solver parameters are set
+and power cones. The 0.1.8 wrapper also accepts real positive semidefinite
+constraints on continuous models and returns matrix duals. JuMP's bridges
+can reformulate additional model forms. Solver parameters are set
 with `set_attribute(model, "PRIMAL_IPAR_INTPNT_MAX_ITERATIONS", 500)` (any
 `PRIMAL_IPAR_*` / `PRIMAL_DPAR_*` of `primal.h`). Examples are in
 [`examples/julia/`](examples/julia/). To work on the package against a local C
 build, see [`julia/README.md`](julia/README.md).
+
+## YALMIP
+
+Use `optimize(F, objective, sdpsettings('solver','primal'))` with the native
+MEX gateway. The adapter handles LP, convex QP, MILP, SOCP and real SDP.
+[Build and register the YALMIP adapter](integrations/yalmip/README.md).
+
+## AMPL
+
+Use `option solver './out/ampl/primalampl';` to solve with the AMPL MP driver.
+It accepts LP, convex QP and QCQP, integer variables, and MP reductions for second-order
+and exponential cone models. [Build and use the AMPL driver](integrations/ampl/README.md).
 
 ## Build
 

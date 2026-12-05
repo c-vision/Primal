@@ -7,8 +7,9 @@
 # hands it over complete at optimize!. Scalar affine constraints become rows
 # (constant moved into the bounds); VariableIndex constraints become variable
 # bounds and integrality; vector constraints become affine conic constraints
-# (AFE rows + one ACC per constraint) on the matching domain. Constraints MOI
-# does not support directly reach the solver through MOI's bridges.
+# (AFE rows + one ACC per constraint) on the matching domain. A PSD triangle
+# becomes a matrix variable tied to the affine entries by equality rows. MOI
+# bridges can reformulate additional constraint types into this interface.
 
 import MathOptInterface as MOI
 
@@ -21,7 +22,8 @@ const _SCALAR_SETS = Union{MOI.GreaterThan{Float64},MOI.LessThan{Float64},
 const _CONE_SETS = Union{MOI.Zeros,MOI.Nonnegatives,MOI.Nonpositives,
                          MOI.SecondOrderCone,MOI.RotatedSecondOrderCone,
                          MOI.ExponentialCone,MOI.DualExponentialCone,
-                         MOI.PowerCone{Float64},MOI.DualPowerCone{Float64}}
+                         MOI.PowerCone{Float64},MOI.DualPowerCone{Float64},
+                         MOI.PositiveSemidefiniteConeTriangle}
 
 # ---- C entry points used here ------------------------------------------------
 _fn(name) = Libdl.dlsym(_lib(), name)
@@ -39,6 +41,44 @@ const _SOL_ITG = Cint(2)
 const _KIND_BOUND = 1   # VariableIndex in a scalar set or ZeroOne/Integer
 const _KIND_ROW = 2     # ScalarAffineFunction in a scalar set
 const _KIND_ACC = 3     # vector function in a cone
+const _KIND_PSD = 4     # first row linking an affine matrix to a PSD block
+
+function _append_psd!(task, f, set::MOI.PositiveSemidefiniteConeTriangle, col)
+    dim = Cint(set.side_dimension)
+    d = MOI.output_dimension(f)
+    first = _numcon(task)
+    bar = Ref{Cint}()
+    _ok(ccall(_fn("PRIMAL_getnumbarvar"), Cint, (Ptr{Cvoid}, Ptr{Cint}), task, bar), "getnumbarvar")
+    _ok(ccall(_fn("PRIMAL_appendbarvars"), Cint, (Ptr{Cvoid}, Cint, Ptr{Cint}),
+              task, 1, Ref(dim)), "appendbarvars")
+    _ok(ccall(_fn("PRIMAL_appendcons"), Cint, (Ptr{Cvoid}, Cint), task, d), "appendcons")
+    sub = [Cint[] for _ in 1:d]
+    val = [Float64[] for _ in 1:d]
+    for term in f.terms
+        push!(sub[term.output_index], col[term.scalar_term.variable])
+        push!(val[term.output_index], -term.scalar_term.coefficient)
+    end
+    r = 0
+    for j in 0:(dim - 1), i in 0:j
+        r += 1
+        row = first + r - 1
+        rhs = f.constants[r]
+        _ok(ccall(_fn("PRIMAL_putarow"), Cint, (Ptr{Cvoid}, Cint, Cint, Ptr{Cint}, Ptr{Cdouble}),
+                  task, row, length(sub[r]), sub[r], val[r]), "putarow")
+        _ok(ccall(_fn("PRIMAL_putconbound"), Cint, (Ptr{Cvoid}, Cint, Cint, Cdouble, Cdouble),
+                  task, row, _boundkey(rhs, rhs), rhs, rhs), "putconbound")
+        # A symmetric inner product counts each off-diagonal entry twice.
+        sym = Ref{Cint}()
+        _ok(ccall(_fn("PRIMAL_appendsparsesymmat"), Cint,
+                  (Ptr{Cvoid}, Cint, Cint, Ptr{Cint}, Ptr{Cint}, Ptr{Cdouble}, Ptr{Cint}),
+                  task, dim, 1, Ref(Cint(j)), Ref(Cint(i)), Ref(i == j ? 1.0 : 0.5), sym),
+            "appendsparsesymmat")
+        _ok(ccall(_fn("PRIMAL_putbaraij"), Cint,
+                  (Ptr{Cvoid}, Cint, Cint, Cint, Ptr{Cint}, Ptr{Cdouble}),
+                  task, row, bar[], 1, sym, Ref(1.0)), "putbaraij")
+    end
+    return first
+end
 
 struct _ConInfo
     kind::Int
@@ -330,6 +370,11 @@ function MOI.copy_to(dest::Optimizer, src::MOI.ModelLike)
                 dest.cons[dci] = _ConInfo(_KIND_ROW, nrow, MOI.Utilities.map_indices(map, fc), s)
             else
                 g = MOI.Utilities.canonical(convert(_VAF, f))
+                if s isa MOI.PositiveSemidefiniteConeTriangle
+                    first = _append_psd!(t, g, s, col)
+                    dest.cons[dci] = _ConInfo(_KIND_PSD, first, MOI.Utilities.map_indices(map, g), s)
+                    continue
+                end
                 d = MOI.output_dimension(g)
                 perm = _cone_perm(s, d)
                 scale = _cone_scale(s, d)
@@ -607,6 +652,18 @@ function MOI.get(model::Optimizer, attr::MOI.ConstraintDual, ci::MOI.ConstraintI
     elseif info.kind == _KIND_ROW
         y = _getvec(model, "PRIMAL_gety", _numcon(_task(model)))
         return sgn * y[info.index + 1]
+    elseif info.kind == _KIND_PSD
+        dim = info.set.side_dimension
+        d = dim * (dim + 1) ÷ 2
+        y = zeros(d)
+        _ok(ccall(_fn("PRIMAL_getyslice"), Cint, (Ptr{Cvoid}, Cint, Cint, Cint, Ptr{Cdouble}),
+                  _task(model), _soltype(model), info.index, info.index + d, y), "getyslice")
+        k = 0
+        for j in 1:dim, i in 1:j
+            k += 1
+            y[k] *= i == j ? -sgn : -0.5 * sgn
+        end
+        return y
     end
     perm, scale = model.acc_map[info.index]
     d = length(perm)

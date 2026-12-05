@@ -54,6 +54,24 @@ con l'extra `cvxpy` installato.
 OPENBLAS_NUM_THREADS=1 python tools/bench_cvxpy.py --runs 21
 ```
 
+## Verifica delle interfacce di modellazione
+
+Verifica funzionale del **2026-12-05** con il motore 0.1.8. I test usano
+modelli con soluzione analitica e controllano i valori e gli stati restituiti
+al linguaggio di modellazione.
+
+| Interfaccia | Ambiente | Controlli |
+|---|---|---|
+| JuMP | Julia 1.13.2, JuMP 1.32.1, JLL 0.1.8+0 | 42/42 controlli, inclusi un SDP 3×3 con duale analitico e i KKT di un modello EXP + SOC ruotato (soglia `1e-8`, gap assoluto `7.57e-9`) |
+| MOI, vincoli PSD | MOI 1.56.0 | 33 casi passati con le soglie documentate nel test. Un SDP 2×2 raggiunge il limite di iterazioni ed è escluso |
+| YALMIP | GNU Octave 8.4, commit YALMIP `0a646b2` | LP, QP, MILP, SOCP e SDP, con duali lineari, SOC e PSD. Verificati anche inammissibilità e illimitatezza |
+| AMPL | AMPL base `20261111`, amplpy 0.18.1, commit AMPL MP `3ae1c3c` | LP, QP, QCQP, MILP, SOC, SOC ruotato ed EXP. Verificati obiettivi, duali delle righe, inammissibilità e illimitatezza |
+
+I confronti di coordinate MOI usano soglie specifiche per sette casi SDP
+a rango ridotto. Le tolleranze del solver restano quelle dichiarate sul
+modello. Per riprodurre le verifiche vedere [Julia](julia/README.md),
+[YALMIP](integrations/yalmip/README.md) e [AMPL](integrations/ampl/README.md).
+
 ## 1. Come si esegue
 
 ```sh

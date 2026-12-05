@@ -1980,13 +1980,16 @@ static int hsd_psd(int m, int n, const double *A, const double *b, const double 
         double v=-b[k];if(fabs(b[k])>bn)bn=fabs(b[k]);
         for(int i=0;i<n;i++)v+=A[(size_t)k*n+i]*x[i];
         for(int j=0;j<nb;j++)v+=trAB(dims[j],AB[(size_t)k*nb+j],X[j]);
-        if(!isfinite(v))return 1;if(fabs(v)>pri)pri=fabs(v);doo+=b[k]*y[k];
+        if(!isfinite(v))return 1;
+        if(fabs(v)>pri)pri=fabs(v);
+        doo+=b[k]*y[k];
     }
     for(int i=0;i<n;i++) {
         double v=c[i];po+=c[i]*x[i];if(fabs(c[i])>cn)cn=fabs(c[i]);
         for(int k=0;k<m;k++)v-=A[(size_t)k*n+i]*y[k];
         if(!isfinite(x[i])||!isfinite(v))return 1;
-        if(-x[i]>pri)pri=-x[i];if(-v>dual)dual=-v;
+        if(-x[i]>pri)pri=-x[i];
+        if(-v>dual)dual=-v;
     }
     for(int j=0;j<nb;j++) {
         int d=dims[j];po+=trAB(d,C[j],X[j]);
@@ -3108,7 +3111,9 @@ redo_dir:
              * from -(s/x) dx: at a bound s/x reaches 1e10, and dx's last-bit
              * rounding came back as 1e-5 of dual infeasibility (gp1, it=18). */
             if (aug_dx) for (int i = 0; i < n; i++) { double t = -rdx[i];
-                for (int p = S->cp[i]; p < S->cp[i + 1]; p++) t -= S->cv[p] * dy[S->ci[p]]; ds[i] = t; }
+                for (int p = S->cp[i]; p < S->cp[i + 1]; p++) t -= S->cv[p] * dy[S->ci[p]];
+                ds[i] = t;
+            }
             else for (int i = 0; i < n; i++) ds[i] = -(ss[i] / xs[i]) * dx[i] + (-ss[i] + sigma * mu / xs[i]);
             /* Recover the PSD dual step from its linear equation, as for SOC
              * and exp below.  Undoing W on Dx cancels large barrier terms
