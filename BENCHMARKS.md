@@ -8,38 +8,50 @@
 ## CVXPY end-to-end
 
 Misurato il **2026-12-05** con CVXPY 1.9.4, l'adattatore distribuito in
-`primalsolver` 0.1.10 (motore C 0.1.8) e Clarabel 0.11.1, a un thread.
-Due serie da nove prove per solver, a ordine alternato. Ogni prova
+`primalsolver` 0.1.11 (motore C 0.1.8) e Clarabel 0.11.1, a un thread.
+Due serie da 21 prove per solver, ruotando l'ordine dei solver. Ogni prova
 parte da un nuovo oggetto `Problem`, poi aggiorna un `Parameter` e
 risolve di nuovo lo stesso oggetto. I tempi sono espressi in ms e
 riportano la mediana delle due mediane.
 
 | Modello | Solve | Solver | Totale | Compilazione CVXPY | Caricamento | Solve nativa | Recupero |
 |---|---|---|---:|---:|---:|---:|---:|
-| LP, 2 variabili | Primo | Primal | 1.196 | 1.078 | 0.053 | 0.012 | 0.016 |
-| LP, 2 variabili | Primo | Clarabel | 1.316 | 1.175 | — | 0.022 | — |
-| LP, 2 variabili | Parametro cambiato | Primal | 0.315 | 0.193 | 0.056 | 0.015 | 0.016 |
-| LP, 2 variabili | Parametro cambiato | Clarabel | 0.306 | 0.195 | — | 0.021 | — |
-| QP + 40 EXP, 8 coordinate | Primo | Primal | 3.226 | 1.576 | 0.282 | 1.165 | 0.026 |
-| QP + 40 EXP, 8 coordinate | Primo | Clarabel | 2.011 | 1.556 | — | 0.239 | — |
-| QP + 40 EXP, 8 coordinate | Parametro cambiato | Primal | 1.736 | 0.241 | 0.274 | 1.166 | 0.020 |
-| QP + 40 EXP, 8 coordinate | Parametro cambiato | Clarabel | 0.576 | 0.232 | — | 0.237 | — |
+| LP, 2 variabili | Primo | Primal | **1.148** | 1.033 | 0.050 | 0.010 | 0.015 |
+| LP, 2 variabili | Primo | Clarabel | 1.194 | 1.057 | — | 0.017 | — |
+| LP, 2 variabili | Parametro cambiato | Primal | **0.284** | 0.187 | 0.045 | 0.008 | 0.014 |
+| LP, 2 variabili | Parametro cambiato | Clarabel | 0.288 | 0.186 | — | 0.017 | — |
+| QP + 40 EXP, 8 coordinate | Primo | Primal compatto | **1.951** | 1.634 | 0.182 | 0.011 | 0.067 |
+| QP + 40 EXP, 8 coordinate | Primo | Clarabel | 2.018 | 1.584 | — | 0.243 | — |
+| QP + 40 EXP, 8 coordinate | Primo | Primal generico | 3.306 | 1.601 | 0.285 | 1.157 | 0.025 |
+| QP + 40 EXP, 8 coordinate | Parametro cambiato | Primal compatto | **0.529** | 0.226 | 0.180 | 0.010 | 0.060 |
+| QP + 40 EXP, 8 coordinate | Parametro cambiato | Clarabel | 0.635 | 0.258 | — | 0.249 | — |
+| QP + 40 EXP, 8 coordinate | Parametro cambiato | Primal generico | 1.768 | 0.232 | 0.263 | 1.183 | 0.022 |
 
 Il tempo totale inizia alla chiamata `Problem.solve`. I trattini
 indicano fasi per cui il driver Clarabel non pubblica un tempo separato.
 Il driver Primal ricarica il modello nativo a ogni chiamata. Entrambi
-riusano la compilazione CVXPY nei solve parametrizzati. Il controllo
-sul modello originale verifica lo stato, il residuo primale (massimo
-`1.55e-9`) e lo scarto scalato dall'ottimo analitico (massimo
-`2.80e-9`) entro `1e-8`. Nel QP esponenziale gli argomenti sono
-accoppiati con segno opposto e l'ottimo è in `x=0`.
+riusano la compilazione CVXPY nei solve parametrizzati. La riga Primal
+generico usa `compact_exp=False` sullo stesso pacchetto. Il caricamento
+compatto passa da 168 variabili e 120 righe a 90 variabili e 40 righe,
+abilitando il Newton ridotto a 8 coordinate. Ciascuna serie conferma il
+vantaggio sul QP esponenziale dopo il cambio di parametro.
+
+Il controllo sul modello originale richiede un ottimo e verifica entro
+`1e-8` il residuo primale (massimo `1.55e-9`) e lo scarto scalato
+dall'ottimo analitico (massimo `2.80e-9`). Sul QP esponenziale verifica
+anche stazionarietà, appartenenza al cono duale e complementarità. Il
+massimo difetto KKT è `3.34e-15` per il compatto, `8.79e-9` per il
+generico e `1.72e-9` per Clarabel. Gli argomenti sono accoppiati con
+segno opposto, quindi l'ottimo è in `x=0` e il Newton ridotto termina
+al punto iniziale.
+[Formulazione e recupero dei duali](algorithms/exponential_cone.md#preserving-the-reduced-formulation-in-cvxpy)
 
 Eseguire il comando dal checkout del
 [pacchetto Python](https://github.com/c-vision/primalsolver)
 con l'extra `cvxpy` installato.
 
 ```sh
-OPENBLAS_NUM_THREADS=1 python tools/bench_cvxpy.py --runs 9
+OPENBLAS_NUM_THREADS=1 python tools/bench_cvxpy.py --runs 21
 ```
 
 ## 1. Come si esegue

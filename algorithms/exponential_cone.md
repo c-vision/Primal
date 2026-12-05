@@ -267,6 +267,36 @@ They are both on the cone boundary and their inner product is zero.
 Test `T314` checks both head positions and the general conic route when
 a bound on $x$ changes the optimum. [Regression test](../test_primal.c#L22002)
 
+### Preserving the reduced formulation in CVXPY
+
+The CVXPY adapter recognizes a quadratic objective with Hessian
+$\gamma I$ on free variables $x$ and positive costs $c_i$ on independent
+epigraphs $h_i$. Each cone has argument $v_i=b_i+a_i^\top x$, unit
+scale and head $h_i$. The adapter uses each $h_i$ directly as a cone
+member, shares one fixed scale, and puts the quadratic cost on a
+rotated epigraph. The only linking equalities define the arguments
+$v_i$. This gives the model structure expected by the reduced Newton
+solver. The generic CVXPY loading path remains available through
+`compact_exp=False`.
+
+CVXPY orders each cone as $(v_i,1,h_i)$. Let $-\lambda_i$ be the
+multiplier of the argument row $-a_i^\top x+v_i=b_i$. The adapter
+restores the dual in CVXPY order as
+
+$$
+\left(-\lambda_i,\ \lambda_i\bigl(\log(\lambda_i/c_i)-1\bigr),\ c_i\right),
+$$
+
+using the continuous limit for $\lambda_i=0$. The scale component is
+the smallest value on the dual cone for the given argument and head
+multipliers. At an active epigraph $h_i=\exp(v_i)$, for example,
+$\lambda_i=c_i\exp(v_i)$ and the inner product of the primal and dual
+triples is zero. The adapter verifies primal cone membership,
+stationarity and the duality gap in the original coordinates and
+retries the general formulation if verification fails.
+[Python implementation](https://github.com/c-vision/primalsolver/blob/v0.1.11/src/primalsolver/cvxpy.py) ·
+[CVXPY benchmark](../BENCHMARKS.md#cvxpy-end-to-end)
+
 ### Reducing grouped exponential epigraphs
 
 Consider a linear objective in free coordinates $x$ and inequalities that

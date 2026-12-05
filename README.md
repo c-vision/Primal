@@ -161,11 +161,11 @@ Wheels for macOS, Linux and Windows are on PyPI. Examples are in
 
 ### CVXPY
 
-The optional adapter is available in `primalsolver` 0.1.10 and supports
+The optional adapter is available in `primalsolver` 0.1.11 and supports
 CVXPY 1.9 on Python 3.11 or later.
 
 ```sh
-pip install "primalsolver[cvxpy]>=0.1.10"
+pip install "primalsolver[cvxpy]>=0.1.11"
 ```
 
 ```python
@@ -181,6 +181,9 @@ The adapter exposes LP, convex QP, SOC, exponential, three-dimensional
 power and continuous PSD cones, plus mixed-integer models without PSD
 constraints. It restores dual multipliers for continuous optima and
 returns a feasible incumbent at a solver limit when one is available.
+For sums of unit-scale exponential epigraphs with positive weights and
+an isotropic quadratic penalty, the adapter can use the reduced Newton
+solver and checks the recovered duals in the original CVXPY model.
 [Adapter options](https://github.com/c-vision/primalsolver#use-primal-from-cvxpy) ·
 [End-to-end benchmark](BENCHMARKS.md#cvxpy-end-to-end)
 
