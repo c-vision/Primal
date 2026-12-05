@@ -15,6 +15,7 @@ function runtests()
         @testset "solver attributes" begin
             m = Model(PrimalSolver.Optimizer)
             @test solver_name(m) == "PrimalSolver"
+            @test PrimalSolver.version() >= v"0.1.8"
             set_silent(m)
             set_time_limit_sec(m, 10.0)
             @test time_limit_sec(m) == 10.0

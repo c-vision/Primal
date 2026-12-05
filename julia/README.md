@@ -12,6 +12,9 @@ compiled by this package: it comes prebuilt from
 [`PrimalSolver_jll`](https://github.com/JuliaBinaryWrappers/PrimalSolver_jll.jl),
 so installing the package needs no C compiler.
 
+PrimalSolver.jl 0.1.8 requires PrimalSolver_jll 0.1.8 or newer within
+the 0.1 series. `PrimalSolver.version()` reports the loaded C library version.
+
 ## Install
 
 ```julia

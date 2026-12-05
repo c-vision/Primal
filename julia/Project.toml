@@ -1,6 +1,6 @@
 name = "PrimalSolver"
 uuid = "9217f390-80c0-41a2-8a72-19c64bb28d66"
-version = "0.1.7"
+version = "0.1.8"
 authors = ["Gaetano Minardi"]
 
 [deps]
@@ -10,5 +10,5 @@ PrimalSolver_jll = "1e6255ad-84e5-579e-8f96-8f93b95d3440"
 
 [compat]
 MathOptInterface = "1.54.0"
-PrimalSolver_jll = "0.1.5"
+PrimalSolver_jll = "0.1.8"
 julia = "1.10"
