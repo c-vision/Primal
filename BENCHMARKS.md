@@ -550,6 +550,7 @@ rimasti senza risposta nella rilevazione originale. È il più veloce
 tra i riferimenti verificati per ciascuna delle **49 istanze** nella
 tabella di confronto. Gli SDP CBLIB inammissibili restituiscono
 il verdetto `PRIM_INFEAS`.
+La versione 0.1.8 include il solver dell'ultima verifica.
 
 | Famiglia | Casi chiusi | Esito aggiornato |
 |---|---|---|

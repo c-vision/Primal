@@ -421,7 +421,7 @@ PRIMALrescodee PRIMAL_checkmemtask(PRIMALtask_t task, const char *file, int line
  * tag name and these numbers are the same version. */
 #define PRIMAL_VERSION_MAJOR 0
 #define PRIMAL_VERSION_MINOR 1
-#define PRIMAL_VERSION_REVISION 7
+#define PRIMAL_VERSION_REVISION 8
 
 PRIMALrescodee PRIMAL_getversion(int *major, int *minor, int *revision);
 /* True when value is this solver's infinity (IEEE INF). */

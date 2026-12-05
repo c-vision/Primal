@@ -361,6 +361,7 @@ repeated comparison that reached the same verified objective or
 infeasibility verdict.
 The benchmark report identifies comparisons that use equivalent
 formulations and includes their conversion time.
+Primal 0.1.8 includes the solver used for the last comparison.
 
 | instance | set | class | vars x cons | Primal median (s) | fastest reference median (s) | result |
 |---|---|---|---:|---:|---:|---:|
