@@ -24075,8 +24075,56 @@ static void test_t350(void) {
     pend(&p);
 }
 
+static void t351_trace(void *handle, const char *message) {
+    if (strstr(message,"binary minimax cutoff certified")) *(int *)handle = 1;
+}
+
+/* Every residual is 2*sum(x)-33. A binary point misses by at least
+ * one, and choosing 16 of the 32 binaries attains that value. */
+static void test_t351(void) {
+    cur_name = "T351 binary minimax cutoff certificate";
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    enum { BITS = 32, RESIDUALS = 4, RADIUS = BITS+2*RESIDUALS };
+    PRIMAL_appendvars(t,RADIUS+1);
+    PRIMAL_appendcons(t,3*RESIDUALS);
+    for (int j = 0; j < BITS; j++) {
+        PRIMAL_putvartype(t,j,PRIMAL_VAR_TYPE_INT_BIN);
+        PRIMAL_putvarbound(t,j,PRIMAL_BK_RA,0,1);
+        for (int i = 0; i < RESIDUALS; i++) PRIMAL_putaij(t,i,j,2.0);
+    }
+    for (int j = BITS; j <= RADIUS; j++) PRIMAL_putvarbound(t,j,PRIMAL_BK_LO,0,0);
+    PRIMAL_putcj(t,RADIUS,1.0);
+    for (int i = 0; i < RESIDUALS; i++) {
+        PRIMAL_putconbound(t,i,PRIMAL_BK_FX,33,33);
+        for (int side = 0; side < 2; side++) {
+            int j = BITS+2*i+side, r = RESIDUALS+2*i+side;
+            PRIMAL_putaij(t,i,j,side ? 1.0 : -1.0);
+            PRIMAL_putconbound(t,r,PRIMAL_BK_LO,0,0);
+            PRIMAL_putaij(t,r,RADIUS,1.0);
+            PRIMAL_putaij(t,r,j,-1.0);
+        }
+    }
+    int used = 0;
+    PRIMAL_putintparam(t,PRIMAL_IPAR_LOG,1);
+    PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&used,t351_trace);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"prove minimax radius");
+    check(used,"verified cardinality bounds exclude every smaller radius");
+    PRIMALsolstae status = PRIMAL_SOL_STA_UNKNOWN;
+    check_rc(PRIMAL_getsolsta(t,PRIMAL_SOL_ITG,&status),PRIMAL_RES_OK,"integer status");
+    check(status == PRIMAL_SOL_STA_INTEGER_OPTIMAL,"global integer optimum");
+    double obj = NAN, bound = NAN, pc = INFINITY, pv = INFINITY, pi = INFINITY;
+    check_rc(PRIMAL_getsolutioninfo(t,PRIMAL_SOL_ITG,&obj,&pc,&pv,NULL,NULL,&pi,
+                                    NULL,NULL,NULL,NULL,NULL),PRIMAL_RES_OK,"original metrics");
+    check_rc(PRIMAL_getdouinf(t,PRIMAL_DINF_MIO_OBJ_BOUND,&bound),PRIMAL_RES_OK,"global bound");
+    check(obj == 1.0 && bound == obj,"analytic objective and bound");
+    check(fmax(fmax(pc,pv),pi) <= 1e-8,"original feasibility");
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t351();
     test_t350();
     test_t349();
     test_t348();

@@ -441,7 +441,7 @@ exponential cones. An incomplete bound or an unverified point sends
 the model to the general MIP solver.
 [Implementation](../primal_mip_exp_enum.c)
 
-### Binary minimax incumbents
+### Binary minimax search and cutoff proof
 
 In a balancing model, selecting items creates one residual per criterion.
 For binary selections $x_j$ and target $b_i$, write $r_i = \sum_j a_{ij}x_j-b_i$.
@@ -468,14 +468,32 @@ radius. A cooling schedule sometimes accepts a worse step so that the
 search can escape locally optimal exchanges. When it finds a smaller
 radius, it lowers the next target.
 
-The search has a finite budget. The reconstructed vector must pass the
-original bounds, rows and integrality checks before it becomes an
-incumbent. Branch and bound then uses its objective as an upper bound and
-establishes optimality through its own lower bounds. In MIPLIB `pk1` this
-finds an incumbent of 11 within two seconds, while the search tree still
-has open nodes at 60 seconds.
+The reconstructed vector must pass the original bounds, rows and
+integrality checks before it becomes an incumbent. The integer
+coefficients imply that the smallest radius for any fixed selection
+is an integer. Given a feasible radius $R$, the solver only needs
+to prove that no binary point satisfies
+
+$$
+b_i-(R-1)\le \sum_j a_{ij}x_j \le b_i+(R-1)
+$$
+
+for every row. Two LPs bound the integer cardinality $\sum_j x_j$.
+PRIMAL then searches the remaining cardinalities separately. Every
+binary bound has its own slack column in the root simplex dictionary.
+Fixing a binary changes only the right-hand side, so its children
+can start dual simplex from their parent's basis. Short trials on
+fractional binaries choose a branch and can eliminate one side.
+
+A negative basic value alone does not close a branch. PRIMAL reads
+the row combination from its slack coefficients, projects it onto
+the valid multiplier signs and recomputes its support over the
+current binary box. A strictly positive lower bound for this
+zero-cost feasibility problem certifies the contradiction. A proof
+that exceeds the node or time limit leaves the measured incumbent
+available to the general MIP solver.
 [`primal_mip_minimax.c`](../primal_mip_minimax.c) ·
-[Public-instance measurement](../BENCHMARKS.md#verifica-di-pk1-del-2026-11-27)
+[Public-instance measurement](../BENCHMARKS.md#verifica-miplib-pk1-del-2026-12-04)
 
 ### Exact dynamic programming for choice sequences
 

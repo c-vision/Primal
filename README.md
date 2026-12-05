@@ -28,9 +28,10 @@ solves report feasible incumbents and optimality status.
   probing and primal heuristics. For some integer covers with shared
   capacity, Primal can certify the exact optimum using a cost cutoff
   and an aggregate bound on free stock. In binary minimax models with
-  paired error slacks, a search over binary assignments supplies an incumbent.
+  paired error slacks, a search over binary assignments supplies an incumbent
+  and a dual simplex proof can exclude every smaller radius.
   [Integer covers](algorithms/mixed_integer_optimization.md#shared-capacity-integer-covers) ·
-  [Binary minimax](algorithms/mixed_integer_optimization.md#binary-minimax-incumbents)
+  [Binary minimax](algorithms/mixed_integer_optimization.md#binary-minimax-search-and-cutoff-proof)
 - **SOCP** — primal-dual conic interior point with Nesterov–Todd scaling.
   Primal can eliminate rotated epigraphs with one fixed positive member
   per block, including cases with up to four equalities on the tails.
@@ -354,7 +355,7 @@ includes sizes up to 64 free coordinates.
 
 ### Public instance sets
 
-The table covers **46 verified wins across 49 public instances**. The
+The table covers **48 verified wins across 49 public instances**. The
 reference column shows the fastest solver in the repeated comparison
 that reached the same verified objective or infeasibility verdict.
 The benchmark report identifies comparisons that use equivalent
@@ -374,6 +375,7 @@ formulations and includes their conversion time.
 | mcp100 | SDPLIB | SDP | 100 x 5050 | **0.058056** | 0.16674 (Clarabel) | 226.15735 |
 | theta1 | SDPLIB | SDP | 104 x 1275 | **0.001077** | 0.043496 (SCS) | 23 |
 | control1 | SDPLIB | SDP | 21 x 70 | **0.003227** | 0.003395 (Clarabel) | 17.7846267648 |
+| hinf1 | SDPLIB | SDP | 13 x 41 | **0.002085** | 0.005626 (Clarabel + QR refinement) | 2.0326007779 |
 | qap5 | SDPLIB | SDP | 136 x 351 | **0.001577** | 0.012461 (SCS) | -436 |
 | truss1 | SDPLIB | SDP | 6 x 19 | **0.000029** | 0.000132 (Clarabel) | -8.9999963153 |
 | LogExpCR-n20-m400 | CBLIB | exp | 2022 x 1603 | **0.003069** | 0.020650 (Clarabel) | 0.01648143805 |
@@ -393,6 +395,7 @@ formulations and includes their conversion time.
 | clsq_random_32_2_a | CBLIB | PSD + int | 33 x 979 | **0.002406** | 11.626202 (Pajarito) | 7.1485454105 |
 | kpart_diw.15.4.29 | CBLIB | PSD + int | 105 x 255 | **0.002577** | 0.632855 (HiGHS + set partitioning) | -95 |
 | rt_2x4_3bars | CBLIB | PSD + int | 64 x 190 | **0.028783** | 12.899421 (HiGHS + PSD cuts) | 3.0811388301 |
+| pk1 | MIPLIB | MILP | 86 x 45 | **23.608** | 60.814 (SCIP) | 11 |
 | HS21 | Maros-Meszaros | QP | 2 x 1 | **0.0000115** | 0.00002075 (Clarabel) | 0.04 |
 | HS118 | Maros-Meszaros | QP | 15 x 17 | **0.000032** | 0.000078 (Clarabel) | 664.82045 |
 | QAFIRO | Maros-Meszaros | QP | 32 x 27 | **0.000106** | 0.000135 (Clarabel) | -1.5907817939 |

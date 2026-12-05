@@ -560,18 +560,15 @@ inammissibili il verdetto è nel problema, `PRIM_INFEAS`.
 | CBLIB portafogli misti-interi | `port_12_9_3_a_1`, `port_12_9_3_b_1`, `port_16_12_4_b_1` | `INTEGER_OPTIMAL` |
 | CBLIB selezione binaria con PSD | `clsq_random_32_2_a`, `rt_2x4_3bars` | `INTEGER_OPTIMAL` |
 
-Restano due casi senza un verdetto conclusivo. Su `pk1`, la ricerca
-minimax trova un punto a costo 11, pari all'ottimo provato da SCIP, e
-la ricerca termina a 60 s con stato `PRIM_FEAS`. Su `rsyn0805m`, la
-verifica del 26 novembre trova un punto a costo −1069.245983 al limite
-di tempo, contro il riferimento −1296.12.
+Primal prova ora l'ottimo 11 su `pk1` con la ricerca a raggio fissato.
+Resta aperto `rsyn0805m`. La verifica del 26 novembre trova un punto
+a costo −1069.245983 al limite di tempo, contro il riferimento −1296.12.
 
 | Famiglia | Casi aperti |
 |---|---|
 | CBLIB misto-intero conico | `rsyn0805m` |
-| MIPLIB MILP | `pk1` |
 
-[Verifica di `pk1`](#verifica-di-pk1-del-2026-11-27) ·
+[Verifica di `pk1`](#verifica-miplib-pk1-del-2026-12-04) ·
 [Confronto EXP e SDP](#verifica-exp-e-sdp-del-2026-11-28) ·
 [`qap5`](#verifica-sdplib-qap5-del-2026-11-28) ·
 [`truss1`](#verifica-sdplib-truss1-del-2026-11-28) ·
@@ -594,14 +591,15 @@ I tempi di `expdesign_D_12_6`, `expdesign_D_16_8`,
 `kpart_diw.15.4.29`, `rt_2x4_3bars`, `weak_clean_10_10_3` e
 `port_16_12_4_b_1` derivano dal
 confronto su formulazioni equivalenti del 4 dicembre.
-Per `infeas_clean_10_10_1` e `hinf1`, le
-colonne Primal e Clarabel riportano i risultati del 25 novembre.
+Per `infeas_clean_10_10_1`, le colonne Primal e Clarabel
+riportano i risultati del 25 novembre. Per `hinf1` i tempi
+validi derivano dalla verifica del 4 dicembre.
 La riga `clsq_random_32_2_a` riporta la verifica del 26 novembre.
 Primal, HiGHS e SCIP su `gt2` sono del 30 novembre.
 Primal, HiGHS e SCIP su `flugpl` sono del 30 novembre.
 La verifica dei timeout
 aggiorna i tempi di Primal su otto istanze e i riferimenti indicati nella
-relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 27 novembre.
+relativa sezione. Le colonne Primal e SCIP di `pk1` sono del 4 dicembre.
 Le colonne Primal, Clarabel e SCS di `gp_dave_1`, `theta1`, `qap5` e `truss1`
 sono del 28 novembre. Primal, Clarabel e Hypatia su `control1` sono del
 29 novembre.
@@ -677,7 +675,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | infeas_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | **0.000010** (`PRIM_INFEAS`) | N/A | 0.003182 (`AlmostPrimalInfeasible`, certificato verificato) | 5.4682 | N/A | fail (SLOW_PROGRESS) | infeasible |
 | weak_clean_10_10_3 | cblib | sdp-infeas | 55 x 10 | **0.0000085** (`PRIM_INFEAS`) | N/A | 0.000950 (riduzione facciale) | >60s | N/A | fail (SLOW_PROGRESS) | infeasible |
 | control1 | sdplib | sdp | 21 x 70 | **0.003227** (`OPTIMAL`) | N/A | 0.003395 | >60s | N/A | 0.001447 ✗ (Hypatia) | 17.7846267648 |
-| hinf1 | sdplib | sdp | 13 x 41 | 0.001729 (`OPTIMAL`) | N/A | 0.001320 ✗ | 0.1340 ✗ | N/A | 0.0029 ✗ | 2.0326007779 |
+| hinf1 | sdplib | sdp | 13 x 41 | **0.002085** (`OPTIMAL`) | N/A | 0.005626 (rifinitura QR) | 0.1340 ✗ | N/A | 0.0029 ✗ | 2.0326007779 |
 | theta1 | sdplib | sdp | 104 x 1275 | **0.001077** | N/A | 0.507051 ✗ | 0.043496 | N/A | 0.2877 | 23 |
 | truss1 | sdplib | sdp | 6 x 19 | **0.000029** | N/A | 0.000132 | 0.000286 | N/A | 0.0026 | -8.9999963153 |
 | qap5 | sdplib | sdp | 136 x 351 | **0.001577** | N/A | 0.023732 | 0.012461 | N/A | 0.0389 | -436 |
@@ -697,7 +695,7 @@ Pajarito/Hypatia, che girano in Julia 1.13.2 con Hypatia 0.11.0 e Pajarito 0.8.3
 | flugpl | miplib | milp | 18 x 18 | **0.000073** (`INTEGER_OPTIMAL`) | 0.039647 | N/A | N/A | 0.005898 | 0.0872 | 1201500 |
 | p0201 | miplib | milp | 201 x 133 | **0.004542** | 0.514129 | N/A | N/A | 0.297278 | 0.5229 | 7615 |
 | gt2 | miplib | milp | 188 x 29 | **0.009337** (`INTEGER_OPTIMAL`) | 0.025642 | N/A | N/A | 0.015613 | 0.0400 | 21166 |
-| pk1 | miplib | milp | 86 x 45 | TIME_LIMIT (11) | >60s | N/A | N/A | **52.768** | >60s | 11 |
+| pk1 | miplib | milp | 86 x 45 | **23.608** | >60s | N/A | N/A | 60.814 | >60s | 11 |
 
 **Note misurate** (le celle con ✗ indicano un risultato del riferimento
 fuori dal criterio comune di accuratezza; `N/A` nella colonna SCIP sulle righe CBF
@@ -760,6 +758,26 @@ tempo totale include il completamento dell'ultimo passo e la
 pubblicazione dell'incumbent. I due punti sono interi e ammissibili,
 con stato `PRIM_FEAS`.
 
+### Verifica MIPLIB pk1 del 2026-12-04
+
+Due serie da due solve intercalati sul MPS originale a un thread,
+con lettura esclusa. Le tolleranze di ammissibilità e interezza
+sono `1e-8`. SCIP 10.0.2 usa gap zero. Il limite di tempo del
+riferimento è salito a 90 s dopo un arresto a 60 s. Primal ha
+usato 60 s e il limite predefinito di 100.000 nodi.
+
+| Solver | Prima serie (s) | Seconda serie (s) | Obiettivo | Limite | Massimo residuo |
+|---|---:|---:|---:|---:|---:|
+| Primal | **23.557** | **23.659** | 11 | 11 | 0 |
+| SCIP | 61.893 | 59.735 | 11 | 11 | 0 |
+
+Primal trova l'incumbent e prova l'inammissibilità del raggio 10
+per tutte le cardinalità possibili. Il controllo indipendente
+ricalcola obiettivo, bound, righe e interezza dalle colonne MPS
+originali. Il tempo SCIP di 52.768 s del confronto precedente
+rimane riportato sotto.
+[Ricerca e prova minimax](algorithms/mixed_integer_optimization.md#binary-minimax-search-and-cutoff-proof)
+
 ### Verifica di pk1 del 2026-11-27
 
 MPS originale, un thread, build `-O2`. Le prove Primal usano
@@ -778,7 +796,7 @@ Il ricalcolo indipendente sul MPS conferma zero violazioni di righe,
 bound e interezza per i punti di Primal. SCIP usa ammissibilità a
 `1e-8` e gap obiettivo zero e chiude con limite globale 11 dopo
 342588 nodi. A 60 s Primal consegna l'incumbent con stato `PRIM_FEAS`.
-[Ricerca minimax](algorithms/mixed_integer_optimization.md#binary-minimax-incumbents)
+[Ricerca minimax](algorithms/mixed_integer_optimization.md#binary-minimax-search-and-cutoff-proof)
 
 ### Verifica EXP e SDP del 2026-11-28
 
@@ -1164,6 +1182,28 @@ per `1 + |obiettivo|`, è `1.06e-9`. Il calo di tempo è dell'83%
 rispetto alla base e del 21% rispetto al riferimento valido più
 rapido. `CVXQP1_S`, `PRIMAL1`, `DUAL1` e `HS118` confermano il
 risultato KKT delle misure precedenti. [KKT sparso per QP](algorithms/quadratic_programming.md#direct-factorization-of-the-sparse-kkt-system)
+
+### Verifica SDPLIB hinf1 del 2026-12-04
+
+Due serie da 15 solve intercalati a un thread, dopo riscaldamento,
+sugli stessi dati SDPA. Il tempo del riferimento include Clarabel
+0.11.1, una seconda solve con congruenza adattata al punto iniziale
+e la rifinitura QR sulla barriera log-det. Si riportano le due
+mediane del preset valido più rapido tra i tre ripetuti.
+
+| Solver | Prima serie (ms) | Seconda serie (ms) | Obiettivo primale | Residuo massimo | Gap relativo massimo |
+|---|---:|---:|---:|---:|---:|
+| Primal | **2.048** | **2.122** | 2.032600777938155 | 5.10e-13 | 5.57e-9 |
+| Clarabel + QR | 5.600 | 5.652 | 2.032600734302236 | 5.02e-13 | 2.05e-9 |
+
+Lo scarto relativo degli obiettivi è `8.62e-9`. Il controllo
+ricostruisce i blocchi dai coefficienti SDPA e verifica
+stazionarietà, coni e gap a `1e-8`. Un controllo aggiuntivo
+$LDL^\top$ razionale conferma pivot primali positivi in ogni prova.
+La sola solve Clarabel diretta conserva l'esito storico fuori
+criterio. Alcune rifiniture davano valori inferiori con pivot
+primali negativi e sono state escluse.
+[Barriera log-det per blocchi affini](algorithms/semidefinite_programming.md#a-log-det-barrier-for-small-affine-blocks)
 
 ### Verifica CBLIB su formulazioni equivalenti del 2026-12-04
 
