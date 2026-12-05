@@ -5,6 +5,42 @@
 > stata ottenuta. La lettura qualitativa sta in
 > `AiWiki/01-Projects/PrimalSolver/Knowledge/Posizionamento-Rispetto-Ai-Solver.md`.
 
+## CVXPY end-to-end
+
+Misurato il **2026-12-05** con CVXPY 1.9.4, il pacchetto Python
+`primalsolver` 0.1.9 (motore C 0.1.8) e Clarabel 0.11.1, a un thread.
+Due serie da nove prove per solver, a ordine alternato. Ogni prova
+parte da un nuovo oggetto `Problem`, poi aggiorna un `Parameter` e
+risolve di nuovo lo stesso oggetto. I tempi sono espressi in ms e
+riportano la mediana delle due mediane.
+
+| Modello | Solve | Solver | Totale | Compilazione CVXPY | Caricamento | Solve nativa | Recupero |
+|---|---|---|---:|---:|---:|---:|---:|
+| LP, 2 variabili | Primo | Primal | 1.196 | 1.078 | 0.053 | 0.012 | 0.016 |
+| LP, 2 variabili | Primo | Clarabel | 1.316 | 1.175 | — | 0.022 | — |
+| LP, 2 variabili | Parametro cambiato | Primal | 0.315 | 0.193 | 0.056 | 0.015 | 0.016 |
+| LP, 2 variabili | Parametro cambiato | Clarabel | 0.306 | 0.195 | — | 0.021 | — |
+| QP + 40 EXP, 8 coordinate | Primo | Primal | 3.226 | 1.576 | 0.282 | 1.165 | 0.026 |
+| QP + 40 EXP, 8 coordinate | Primo | Clarabel | 2.011 | 1.556 | — | 0.239 | — |
+| QP + 40 EXP, 8 coordinate | Parametro cambiato | Primal | 1.736 | 0.241 | 0.274 | 1.166 | 0.020 |
+| QP + 40 EXP, 8 coordinate | Parametro cambiato | Clarabel | 0.576 | 0.232 | — | 0.237 | — |
+
+Il tempo totale inizia alla chiamata `Problem.solve`. I trattini
+indicano fasi per cui il driver Clarabel non pubblica un tempo separato.
+Il driver Primal ricarica il modello nativo a ogni chiamata. Entrambi
+riusano la compilazione CVXPY nei solve parametrizzati. Il controllo
+sul modello originale verifica lo stato, il residuo primale (massimo
+`1.55e-9`) e lo scarto scalato dall'ottimo analitico (massimo
+`2.80e-9`) entro `1e-8`. Nel QP esponenziale gli argomenti sono
+accoppiati con segno opposto e l'ottimo è in `x=0`.
+
+Dal checkout del [pacchetto Python](https://github.com/c-vision/primalsolver),
+con l'extra `cvxpy` installato:
+
+```sh
+OPENBLAS_NUM_THREADS=1 python tools/bench_cvxpy.py --runs 9
+```
+
 ## 1. Come si esegue
 
 ```sh

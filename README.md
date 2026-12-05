@@ -156,8 +156,33 @@ pip install primalsolver
 python -c "import primalsolver; print(primalsolver.version())"
 ```
 
-Wheels for macOS and Linux are on PyPI. Examples are in
+Wheels for macOS, Linux and Windows are on PyPI. Examples are in
 [`examples/python/`](examples/python/README.md).
+
+### CVXPY
+
+The optional adapter is available in `primalsolver` 0.1.9 and supports
+CVXPY 1.9 on Python 3.11 or later.
+
+```sh
+pip install "primalsolver[cvxpy]>=0.1.9"
+```
+
+```python
+import cvxpy as cp
+from primalsolver.cvxpy import PrimalSolver
+
+x = cp.Variable()
+problem = cp.Problem(cp.Minimize(cp.square(x - 4)), [x <= 2])
+problem.solve(solver=PrimalSolver(), tol_feas=1e-8, tol_gap=1e-8)
+```
+
+The adapter exposes LP, convex QP, SOC, exponential, three-dimensional
+power and continuous PSD cones, plus mixed-integer models without PSD
+constraints. It restores dual multipliers for continuous optima and
+returns a feasible incumbent at a solver limit when one is available.
+[Adapter options](https://github.com/c-vision/primalsolver#use-primal-from-cvxpy) ·
+[End-to-end benchmark](BENCHMARKS.md#cvxpy-end-to-end)
 
 ## Julia
 
