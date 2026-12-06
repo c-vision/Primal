@@ -1,8 +1,10 @@
-"""Exercise the runner with tiny models, a malformed file and a hard deadline."""
+"""Exercise the runner with tiny models and a worker that exceeds its RSS budget."""
 
 import argparse
+import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from mittelmann_qp import run_worker
 
@@ -44,12 +46,13 @@ def main():
     with tempfile.TemporaryDirectory(dir=root) as scratch:
         scratch = Path(scratch)
 
-        def run(solver, name, model, deadline=5):
+        def run(solver, name, model, deadline=5, memory_limit_mib=None):
             base = scratch / f"{name}-{solver}"
             source = scratch / f"{name}.mps"
             source.write_text(model)
             result = run_worker(solver, source, base, library=args.library.resolve(strict=True),
-                                tol=1e-8, limit=3, wall_limit=deadline)
+                                tol=1e-8, limit=3, wall_limit=deadline,
+                                memory_limit_mib=memory_limit_mib)
             return result
 
         for solver in ("primal", "highs"):
@@ -66,6 +69,21 @@ def main():
             timeout = run(solver, "timeout", fixed, deadline=1e-6)
             assert timeout["status"] == "wall_timeout" and not timeout["accepted"], timeout
             print(f"{solver}: optimum, infeasibility certificate, read error and wall timeout passed")
+
+        if sys.platform == "darwin" or sys.platform.startswith("linux"):
+            worker = scratch / "allocate.py"
+            worker.write_text(
+                "import sys, time\n"
+                "print('phase: solve', file=sys.stderr, flush=True)\n"
+                "data = bytearray(96 * 1024**2)\n"
+                "for i in range(0, len(data), 4096): data[i] = 1\n"
+                "time.sleep(10)\n"
+            )
+            with patch("mittelmann_qp.WORKER", worker):
+                memory = run("primal", "memory", FEASIBLE, memory_limit_mib=64)
+            assert memory["status"] == "memory_limit" and not memory["accepted"], memory
+            assert memory["peak_rss_bytes"] > 64 * 1024**2 and memory["phase"] == "solve", memory
+            print("worker: resident memory budget and interrupted phase passed")
 
 
 if __name__ == "__main__":

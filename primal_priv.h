@@ -478,7 +478,7 @@ int solve_std_routed(const int *Aptr, const int *Arow, const double *Aval,
                             const double *x0, const double *y0, int method,
                             double *dray, double *pray);
 /* Chooses the solver route for a standard form from its class and size. */
-int std_route_method(int hasQ, int m, int n, PRIMALtask_t t);
+int std_route_method(int hasQ, int m, int n, int nnzA, int nnzQ, PRIMALtask_t t);
 /* Computes Q x for the task's quadratic objective into out. */
 void task_Qx(PRIMALtask_t t, const double *x, double *out);
 /* Computes x' Q x for the task's quadratic objective. */

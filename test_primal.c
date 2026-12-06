@@ -23560,7 +23560,11 @@ static void test_t341(void) {
 
 /* Independent pairs force both equality and upper-bound multipliers in
  * a QP large enough for the sparse engine, with off-diagonal Hessian entries. */
-static void t342_sparse_qp(int pairs) {
+static void t342_sparse_trace(void *handle, const char *message) {
+    if (strstr(message, "sparse interior point relaxation solved")) *(int *)handle = 1;
+}
+
+static void t342_sparse_qp(int pairs, int require_sparse) {
     int vars = 2*pairs;
     P p; pbegin(&p);
     PRIMALtask_t t = p.task;
@@ -23576,7 +23580,12 @@ static void t342_sparse_qp(int pairs) {
         PRIMAL_putqobjij(t, j+1, j, 0.5);
         PRIMAL_putqobjij(t, j+1, j+1, 2.0);
     }
+    int saw_sparse = 0;
+    if (require_sparse)
+        check_rc(PRIMAL_setprogresscb(t, t342_sparse_trace, &saw_sparse), PRIMAL_RES_OK,
+                 "attach sparse route observer");
     check_rc(PRIMAL_optimize(t), PRIMAL_RES_OK, "solve sparse QP");
+    if (require_sparse) check(saw_sparse, "sparse IPM selected above 600 standard rows");
     double x[vars], y[pairs], upper[vars];
     memset(x,0,sizeof(x)); memset(y,0,sizeof(y)); memset(upper,0,sizeof(upper));
     check_rc(PRIMAL_getxx(t, PRIMAL_SOL_ITR, x), PRIMAL_RES_OK, "primal variables");
@@ -23604,8 +23613,8 @@ static void t342_sparse_qp(int pairs) {
 
 static void test_t342(void) {
     cur_name = "T342 direct sparse QP with equalities and bounds";
-    t342_sparse_qp(80);
-    t342_sparse_qp(20);
+    t342_sparse_qp(80, 0);
+    t342_sparse_qp(20, 0);
 }
 
 /* The QP compacts the inequality and bound slacks around the equality.
@@ -24174,8 +24183,15 @@ static void test_t352(void) {
     pend(&p);
 }
 
+/* 640 equalities and 320 upper bounds give 960 standard rows. */
+static void test_t353(void) {
+    cur_name = "T353 large sparse QP uses the augmented KKT";
+    t342_sparse_qp(640, 1);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t353();
     test_t352();
     test_t351();
     test_t350();

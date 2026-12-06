@@ -3,6 +3,8 @@
 
 import argparse
 import csv
+import ctypes
+import errno
 import hashlib
 import importlib.metadata
 import json
@@ -83,7 +85,44 @@ def stage_models(directory, asset_dir, selected):
             yield case, target, checksum
 
 
-def run_worker(solver, model, base, *, library, tol, limit, wall_limit):
+def resident_memory_reader():
+    if sys.platform == "darwin":
+        # proc_taskinfo from <sys/proc_info.h>: six uint64_t fields
+        # followed by twelve int32_t counters. The second field is RSS.
+        info = ctypes.create_string_buffer(96)
+        proc_pidinfo = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pidinfo
+        proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64,
+                                ctypes.c_void_p, ctypes.c_int]
+        proc_pidinfo.restype = ctypes.c_int
+
+        def resident_bytes(pid):
+            ctypes.set_errno(0)
+            size = proc_pidinfo(pid, 4, 0, info, len(info))  # PROC_PIDTASKINFO
+            if size == len(info):
+                return int.from_bytes(info.raw[8:16], sys.byteorder)
+            error = ctypes.get_errno()
+            if not size and error in (0, errno.ESRCH):
+                return 0
+            raise OSError(error, f"Cannot measure RSS of pid {pid}")
+
+        return resident_bytes
+    if sys.platform.startswith("linux") and Path("/proc/self/status").is_file():
+        def resident_bytes(pid):
+            try:
+                status = Path(f"/proc/{pid}/status").read_bytes()
+            except (FileNotFoundError, ProcessLookupError):
+                return 0
+            for line in status.splitlines():
+                if line.startswith(b"VmRSS:"):
+                    return int(line.split()[1]) * 1024
+            # Zombies can remain in /proc without a userspace address space.
+            return 0
+
+        return resident_bytes
+    raise ValueError("The RSS limit requires macOS libproc or Linux procfs")
+
+
+def run_worker(solver, model, base, *, library, tol, limit, wall_limit, memory_limit_mib=None):
     cmd = [sys.executable, str(WORKER.resolve()), solver, str(model),
            str(base.with_suffix(".npz")), "--tol", str(tol)]
     if limit is not None:
@@ -93,24 +132,31 @@ def run_worker(solver, model, base, *, library, tol, limit, wall_limit):
     # Bench tuning and debugging flags can change native routing or tolerances.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GMB_")}
     env.update(THREAD_ENV)
+    resident_bytes = resident_memory_reader() if memory_limit_mib is not None else None
+    memory_limit = memory_limit_mib * 1024**2 if resident_bytes is not None else None
     start = time.perf_counter()
     result = dict(accepted=False)
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as log:
         proc = subprocess.Popen(cmd, stdout=output, stderr=log, env=env)
-        killed = False
+        stopped = None
         try:
             while True:
                 pid, wait_status, usage = os.wait4(proc.pid, os.WNOHANG)
                 if pid:
                     break
                 remaining = start + wall_limit - time.perf_counter()
-                if remaining <= 0:
+                if resident_bytes is not None and resident_bytes(proc.pid) > memory_limit:
+                    stopped = "memory_limit"
+                elif remaining <= 0:
+                    stopped = "wall_timeout"
+                if stopped:
                     try:
                         os.kill(proc.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
                     _, wait_status, usage = os.wait4(proc.pid, 0)
-                    killed = os.waitstatus_to_exitcode(wait_status) == -signal.SIGKILL
+                    if os.waitstatus_to_exitcode(wait_status) != -signal.SIGKILL:
+                        stopped = None
                     break
                 time.sleep(min(remaining, 0.01))
         except BaseException:
@@ -127,8 +173,15 @@ def run_worker(solver, model, base, *, library, tol, limit, wall_limit):
         log.seek(0)
         stdout, stderr = output.read(), log.read()
     result["process_return_code"] = proc.returncode
-    if killed:
-        result["status"] = "wall_timeout"
+    peak_rss = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+    if memory_limit is not None and peak_rss > memory_limit:
+        stopped = "memory_limit"
+    if stopped:
+        result["status"] = stopped
+        phases = [line.removeprefix(b"phase: ") for line in stderr.splitlines()
+                  if line.startswith(b"phase: ")]
+        if phases:
+            result["phase"] = phases[-1].decode("ascii", errors="replace")
     else:
         try:
             if proc.returncode:
@@ -140,7 +193,7 @@ def run_worker(solver, model, base, *, library, tol, limit, wall_limit):
         except ValueError as error:
             result.update(status="crash" if proc.returncode < 0 else "worker_error",
                           detail=str(error))
-    result["peak_rss_bytes"] = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+    result["peak_rss_bytes"] = peak_rss
     write_atomic(base.with_suffix(".stdout"), stdout)
     write_atomic(base.with_suffix(".stderr"), stderr)
     return result
@@ -158,7 +211,7 @@ def metadata(options):
         library_sha256=digest(options.library) if options.library is not None else None,
         manifest_sha256=digest(MANIFEST), worker_sha256=digest(WORKER),
         runner_sha256=digest(Path(__file__)),
-        limit=options.limit, wall_limit=options.wall_limit,
+        limit=options.limit, wall_limit=options.wall_limit, memory_limit_mib=options.memory_limit_mib,
         tolerance=options.tol, threads=1, runs=options.runs,
     )
 
@@ -195,12 +248,20 @@ def main():
     parser.add_argument("--download", action="store_true", help="Fetch missing pinned assets")
     parser.add_argument("--limit", type=float, help="Optional solver-internal limit in seconds")
     parser.add_argument("--wall-limit", type=float, default=15, help="Process deadline in seconds")
+    parser.add_argument("--memory-limit-mib", type=int, help="Stop workers above this resident memory budget")
     parser.add_argument("--tol", type=float, default=1e-8)
     parser.add_argument("--runs", type=int, default=1)
     opt = parser.parse_args()
     limits = (opt.tol, opt.wall_limit) if opt.limit is None else (opt.tol, opt.wall_limit, opt.limit)
     if opt.runs < 1 or not all(math.isfinite(x) and x > 0 for x in limits):
         parser.error("Require positive finite limits, tolerance and at least one run")
+    if opt.memory_limit_mib is not None:
+        if opt.memory_limit_mib < 1:
+            parser.error("Require a positive resident memory budget")
+        try:
+            resident_memory_reader()(os.getpid())
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     if "primal" in opt.solvers and (opt.library is None or not opt.library.is_file()):
         parser.error("Supply --library with the built PRIMAL shared library")
     if opt.library:
@@ -232,7 +293,8 @@ def main():
                 if record.exists() and json.loads(record.read_text())["sha256"] == checksum:
                     continue
                 result = run_worker(solver, model.resolve(), base.resolve(), library=opt.library,
-                                    tol=opt.tol, limit=opt.limit, wall_limit=opt.wall_limit)
+                                    tol=opt.tol, limit=opt.limit, wall_limit=opt.wall_limit,
+                                    memory_limit_mib=opt.memory_limit_mib)
                 result.update(dataset=manifest["dataset"], instance=case["name"], sha256=checksum,
                               run=run+1, solver=solver, bpmpd_objective=case["bpmpd_objective"])
                 if "objective" in result:

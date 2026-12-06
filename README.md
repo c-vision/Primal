@@ -400,7 +400,9 @@ includes sizes up to 64 free coordinates.
 
 The [pilot runner](docs/mittelmann.md) uses the archived Maros–Mészáros QPS
 files. It cross-checks the parsed models and verifies objectives and KKT
-residuals on the original data. [Pilot results](BENCHMARKS.md#pilota-qp-mittelmann)
+residuals on the original data at `1e-8`. The current build verifies six
+of the seven pilot QPs. Both solvers reach the 12 s process deadline on
+`CVXQP1_L`. [Pilot results](BENCHMARKS.md#pilota-qp-mittelmann)
 
 ### Public instance sets
 
@@ -468,6 +470,14 @@ Primal timings cover `PRIMAL_optimize` on one thread, excluding file
 reading. The benchmark report gives dates, tolerances, protocols and the
 complete results for all 49 public instances, including reference solver
 statuses.
+
+In the original-QPS pilot on 2026-12-06, Primal and HiGHS passed the same
+KKT checks at `1e-8` in all three runs of the medium QP.
+[Mittelmann QP comparison](BENCHMARKS.md#verifica-del-kkt-sparso)
+
+| instance | set | class | vars x cons | Primal median (s) | HiGHS median (s) | result |
+|---|---|---|---:|---:|---:|---:|
+| CVXQP1_M | Maros-Meszaros | QP | 1000 x 500 | **0.027632** | 0.038742 | 1087511.570077 |
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
 [CBLIB `rsyn0805m` comparison](BENCHMARKS.md#verifica-cblib-rsyn0805m-del-2026-12-05) ·

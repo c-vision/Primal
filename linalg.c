@@ -1396,13 +1396,96 @@ int splu_solve(const SpluFact *F, double *rhs) {
     return 0;
 }
 
+/* A pivot's live neighbourhood becomes one clique in the quotient
+ * graph. Store that neighbourhood once and keep references in each
+ * adjacent column. Degrees are upper bounds from the active cliques.
+ * This avoids explicit edge-by-edge fill during ordering. */
+static int *sym_quotient_order(int n, const int *Ap, const int *Ai)
+{
+    int **adj = calloc((size_t)n, sizeof(*adj));
+    int *degree = calloc((size_t)n, sizeof(*degree));
+    int *length = calloc((size_t)n, sizeof(*length));
+    int *capacity = calloc((size_t)n, sizeof(*capacity));
+    int *element_size = calloc((size_t)n, sizeof(*element_size));
+    int *marked = calloc((size_t)n, sizeof(*marked));
+    int *neighbors = malloc((size_t)n*sizeof(*neighbors));
+    int *perm = malloc((size_t)n*sizeof(*perm));
+    int ok = adj && degree && length && capacity && element_size && marked && neighbors && perm;
+    if (!ok) goto done;
+    for (int j = 0; j < n && ok; j++) for (int p = Ap[j]; p < Ap[j+1]; p++) {
+        int i = Ai[p];
+        if (i == j) continue;
+        if (amd_add(&adj[i], &length[i], &capacity[i], j) ||
+            amd_add(&adj[j], &length[j], &capacity[j], i)) { ok = 0; break; }
+    }
+    memcpy(degree, length, (size_t)n*sizeof(*degree));
+    for (int step = 0; step < n && ok; step++) {
+        int v = -1;
+        for (int j = 0; j < n; j++)
+            if (degree[j] >= 0 && (v < 0 || degree[j] < degree[v])) v = j;
+        perm[step] = v;
+        degree[v] = -1;
+        int stamp = step + 1, count = 0;
+        marked[v] = stamp;
+        for (int p = 0; p < length[v]; p++) {
+            int item = adj[v][p];
+            if (item >= 0) {
+                if (degree[item] >= 0 && marked[item] != stamp) {
+                    marked[item] = stamp;
+                    neighbors[count++] = item;
+                }
+                continue;
+            }
+            int e = -item - 1;
+            for (int j = 0; j < element_size[e]; j++) {
+                int u = adj[e][j];
+                if (marked[u] != stamp) { marked[u] = stamp; neighbors[count++] = u; }
+            }
+            /* v belongs to this element, so its remaining members are
+             * covered by the new clique and no longer need a reference. */
+            element_size[e] = 0;
+            free(adj[e]); adj[e] = NULL;
+        }
+        free(adj[v]);
+        adj[v] = count ? malloc((size_t)count*sizeof(**adj)) : NULL;
+        if (count && !adj[v]) { ok = 0; break; }
+        if (count) memcpy(adj[v], neighbors, (size_t)count*sizeof(*neighbors));
+        element_size[v] = count;
+        for (int j = 0; j < count; j++) {
+            int u = neighbors[j], keep = 0;
+            long long estimate = count - 1;
+            for (int p = 0; p < length[u]; p++) {
+                int item = adj[u][p];
+                if (item >= 0) {
+                    if (degree[item] < 0 || marked[item] == stamp) continue;
+                    estimate++;
+                } else {
+                    int e = -item - 1;
+                    if (element_size[e] == 0) continue;
+                    estimate += element_size[e] - 1;
+                }
+                adj[u][keep++] = item;
+            }
+            length[u] = keep;
+            if (amd_add(&adj[u], &length[u], &capacity[u], -v-1)) { ok = 0; break; }
+            degree[u] = estimate < n-step-2 ? (int)estimate : n-step-2;
+        }
+    }
+done:
+    if (adj) for (int j = 0; j < n; j++) free(adj[j]);
+    free(adj); free(degree); free(length); free(capacity);
+    free(element_size); free(marked); free(neighbors);
+    if (!ok) { free(perm); return NULL; }
+    return perm;
+}
+
 /* Reusable left-looking LDL on an elimination tree. Quasi-definiteness,
  * supplied by the caller's signed diagonal shift, allows fixed 1x1 pivots.
  * This is deliberately separate from the general static 2x2 LDL backend. */
 struct SpQd {
     int n, nz, ready;
     int *ap, *ai, *map, *perm, *parent, *lp, *li, *count, *mark, *path, *pattern;
-    int *sign, *reachp, *reachi;
+    int *sign, *reachp, *reachi, *dense_start;
     double *ax, *lx, *d, *scale, *work;
 };
 
@@ -1411,10 +1494,11 @@ void spqd_free(SpQd *F) {
     free(F->ap); free(F->ai); free(F->map); free(F->perm); free(F->parent);
     free(F->lp); free(F->li); free(F->count); free(F->mark); free(F->path);
     free(F->pattern); free(F->sign); free(F->ax); free(F->lx); free(F->d);
-    free(F->scale); free(F->work); free(F->reachp); free(F->reachi); free(F);
+    free(F->scale); free(F->work); free(F->reachp); free(F->reachi); free(F->dense_start); free(F);
 }
 
-SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign) {
+static SpQd *spqd_build(int n, const int *Ap, const int *Ai, const int *sign,
+                        int large) {
     if (n <= 0 || !Ap || !Ai || !sign || Ap[0] != 0) return NULL;
     for (int j = 0; j < n; j++) {
         if (Ap[j+1] < Ap[j] || (sign[j] != 1 && sign[j] != -1)) return NULL;
@@ -1428,7 +1512,7 @@ SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign) {
     SpQd *F = (SpQd *)calloc(1, sizeof(*F));
     if (!F) return NULL;
     F->n = n; F->nz = Ap[n];
-    F->perm = sym_amd_order(n, Ap, Ai);
+    F->perm = large ? sym_quotient_order(n, Ap, Ai) : sym_amd_order(n, Ap, Ai);
     F->ap = (int *)calloc((size_t)n+1, sizeof(int));
     F->ai = (int *)malloc((size_t)F->nz*sizeof(int));
     F->map = (int *)malloc((size_t)F->nz*sizeof(int));
@@ -1505,11 +1589,30 @@ SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign) {
         }
     }
     F->reachp[n] = next;
+    if (large) {
+        /* Row indices are generated in ascending order. Cache the first
+         * index of each contiguous suffix for the dense numeric update. */
+        F->dense_start = malloc((size_t)n*sizeof(*F->dense_start));
+        if (!F->dense_start) { spqd_free(F); return NULL; }
+        for (int j = 0; j < n; j++) {
+            int p = F->lp[j+1] - 1;
+            while (p > F->lp[j] && F->li[p-1]+1 == F->li[p]) p--;
+            F->dense_start[j] = p < F->lp[j] ? F->lp[j] : p;
+        }
+    }
     free(F->parent); F->parent = NULL;
     free(F->mark); F->mark = NULL;
     free(F->path); F->path = NULL;
     free(F->pattern); F->pattern = NULL;
     return F;
+}
+
+SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign) {
+    return spqd_build(n, Ap, Ai, sign, 0);
+}
+
+SpQd *spqd_analyze_large(int n, const int *Ap, const int *Ai, const int *sign) {
+    return spqd_build(n, Ap, Ai, sign, 1);
 }
 
 static int spqd_factor_impl(SpQd *F, const double *Ax, double regularization, int equilibrate) {
@@ -1552,7 +1655,19 @@ static int spqd_factor_impl(SpQd *F, const double *Ax, double regularization, in
         for (int q = F->reachp[k]; q < F->reachp[k+1]; q++) {
             int i = F->reachi[q], end = F->lp[i]+F->count[i];
             double yi = F->work[i]; F->work[i] = 0.0;
-            for (int p = F->lp[i]; p < end; p++) F->work[F->li[p]] -= F->lx[p]*yi;
+            if (!F->dense_start) {
+                for (int p = F->lp[i]; p < end; p++) F->work[F->li[p]] -= F->lx[p]*yi;
+            } else if (yi != 0.0) {
+                int p = F->lp[i];
+                int contiguous = F->dense_start[i];
+                if (contiguous > end) contiguous = end;
+                for (; p < contiguous; p++) F->work[F->li[p]] -= F->lx[p]*yi;
+                if (p < end) {
+                    double *restrict dst = F->work + F->li[p];
+                    const double *restrict src = F->lx + p;
+                    for (int j = 0; j < end-p; j++) dst[j] -= src[j]*yi;
+                }
+            }
             double lki = yi/F->d[i]; dk -= lki*yi;
             F->lx[end] = lki; F->count[i]++;
         }

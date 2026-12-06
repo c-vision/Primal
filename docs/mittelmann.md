@@ -46,6 +46,11 @@ of the solvers across repeats. `results.csv` and `results.json` record
 parsing, setup and solve times, process wall time, verdict and checksums.
 `run.json` records the build, machine, versions and settings. The runner
 captures per-process peak resident memory, including timed-out processes.
+Use `--memory-limit-mib 8192` to stop a worker whose resident memory
+exceeds 8 GiB. The runner samples RSS up to every 10 ms on macOS and Linux,
+so a fast allocation can overshoot before termination. The final peak
+also invalidates any completed run above budget. A stopped process reports
+`memory_limit` or `wall_timeout` and the last phase it entered, when available.
 Each solve saves its logs and available primal and dual vectors. Native solve
 time covers `PRIMAL_optimize`. HiGHS solve time covers `Highs.run`. The PRIMAL
 model cross-check is timed separately. RSS includes the Python worker and
@@ -72,7 +77,7 @@ recomputed from the original rows and bounds. BPMPD objectives are recorded
 as catalogue references at their printed precision.
 
 The targeted runner checks cover an analytic QP, a validated infeasibility
-certificate, a read error and an enforced process deadline.
+certificate, a read error, a process deadline and an exceeded RSS budget.
 
 ```sh
 python tools/test_mittelmann_qp.py out/mittelmann/build/libprimal.dylib

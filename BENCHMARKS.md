@@ -113,6 +113,31 @@ budget, compresi runner e verificatore. I test sintetici confermano
 ottimo, certificato d'inammissibilità, file invalido e timeout.
 La ripresa ha riutilizzato i 42 record senza avviare altre solve.
 
+### Verifica del KKT sparso
+
+Ripetuto il **2026-12-06** sullo stesso host con il KKT sparso esteso
+(Apple clang 21, `-O2`) e HiGHS 1.15.1.
+Stessi file, tolleranza `1e-8`, un thread, limite esterno di 12 s e
+tre prove alternate. Tempi di solo solve.
+
+| Istanza | Primal solve (ms) | Primal verificati | HiGHS solve (ms) | HiGHS verificati |
+|---|---:|---:|---:|---:|
+| `HS21` | 0.0240 | 3/3 | 0.2356 | 0/3 |
+| `HS35` | 0.0388 | 3/3 | 0.2418 | 0/3 |
+| `QAFIRO` | 0.1208 | 3/3 | 0.4705 | 0/3 |
+| `PRIMAL1` | **0.3127** | 3/3 | 12.4386 | 3/3 |
+| `CVXQP1_S` | **0.4504** | 3/3 | 0.8820 | 3/3 |
+| `CVXQP1_M` | **27.6315** | 3/3 | 38.7418 | 3/3 |
+| `CVXQP1_L` | Limite 12 s | 0/3 | Limite 12 s | 0/3 |
+
+Primal verifica **6 istanze su 7** (18/21 solve), HiGHS **3 su 7**
+(9/21 solve). Su `CVXQP1_M` il massimo errore KKT originale di Primal
+è `2.54e-9` e l'obiettivo è `1087511.570077`. Nessuno dei due solver
+pubblica un ottimo verificato su `CVXQP1_L` entro il limite.
+Il picco RSS di Primal su `CVXQP1_L` scende da 14,6 a **1,87 GiB**
+a parità di budget. Il percorso evita la matrice di Schur densa finché
+il fattore sparso fornisce direzioni valide.
+
 ## 1. Come si esegue
 
 ```sh

@@ -286,7 +286,8 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
             presolve_free(pp);
         }
     }
-    int method = std_route_method(hasQ, msolve, nsolve, t);   /* 0 simplex,1 IPM,2/3 sparse */
+    int method = std_route_method(hasQ, msolve, nsolve, hasQ ? As_ptr[nsolve] : 0,
+                                  Qs_ptr ? Qs_ptr[nsolve] : 0, t);
 
     /* warm start: map the user (x,y) into the std space for the IPM */
     double *x0 = NULL, *y0 = NULL;

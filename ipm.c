@@ -1470,7 +1470,8 @@ static void qp_direct_free(QpDirect *kkt)
 
 static void qp_direct_init(QpDirect *kkt, int n, int m, const int *Qp,
                            const int *Qi, const int *diagpos, const int *Ap,
-                           const int *rp, const int *ri, const double *rv)
+                           const int *rp, const int *ri, const double *rv,
+                           int large)
 {
     int full = n+m, nzQ = Qp[n], nz = nzQ + rp[m] + m;
     int *p = calloc((size_t)full+1,sizeof(*p));
@@ -1539,7 +1540,8 @@ static void qp_direct_init(QpDirect *kkt, int n, int m, const int *Qp,
         kkt->diag[i] = k;
         p[col+1] = k+1;
     }
-    kkt->factor = spqd_analyze(size, p, row, sign);
+    kkt->factor = large ? spqd_analyze_large(size, p, row, sign)
+                        : spqd_analyze(size, p, row, sign);
 done:
     free(p); free(row); free(cursor); free(sign);
     if (!kkt->factor) qp_direct_free(kkt);
@@ -1699,8 +1701,8 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
     double *u    = (double *)calloc((size_t)n, sizeof(double));
     double *Atdy = (double *)calloc((size_t)n, sizeof(double));
     double *Mval = (double *)malloc((size_t)(nnzQ > 0 ? nnzQ : 1) * sizeof(double));
-    double *W    = (double *)malloc((size_t)n * (size_t)m * sizeof(double));
-    double *Kd   = (double *)malloc((size_t)m * (size_t)m * sizeof(double));
+    /* The augmented route can finish without either Schur workspace. */
+    double *W = NULL, *Kd = NULL;
     int *rptr  = (int *)calloc((size_t)(m + 1), sizeof(int));
     int *ridx  = (int *)malloc((size_t)(nnzA > 0 ? nnzA : 1) * sizeof(int));
     double *rval = (double *)malloc((size_t)(nnzA > 0 ? nnzA : 1) * sizeof(double));
@@ -1714,7 +1716,7 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
     double *weight = NULL, *condensed = NULL;
     int memfail = 0;
     if (!rp||!rd||!Qx||!tmpn||!tmpm||!dyA||!dxA||!dzA||!dxC||!dzC||!D||!u||!Atdy||
-        !Mval||!W||!Kd||!rptr||!ridx||!rval||!diagpos||!Kp) memfail = 1;
+        !Mval||!rptr||!ridx||!rval||!diagpos||!Kp) memfail = 1;
 
 #define IPMQP_FREE() do { free(rp);free(rd);free(Qx);free(tmpn);free(tmpm);free(dyA);\
     free(dxA);free(dzA);free(dxC);free(dzC);free(D);free(u);free(Atdy);free(Mval);\
@@ -1768,9 +1770,12 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
         }
     }
 
-    if (!slack && n >= 48 && (long long)n + m <= 1000 &&
-        nnzQ <= 8*n && nnzA <= 10*m)
-        qp_direct_init(&direct, n, m, Qptr, Qrow, diagpos, Aptr, rptr, ridx, rval);
+    int large = m > 600;
+    if (!slack && n >= 48 && ((long long)n + m <= 1000 || large) &&
+        nnzQ <= 8LL*n && nnzA <= 10LL*m)
+        qp_direct_init(&direct, n, m, Qptr, Qrow, diagpos, Aptr, rptr, ridx, rval, large);
+    if (getenv("GMB_DBG"))
+        fprintf(stderr, "spqp system n=%d m=%d direct=%d\n", n, m, direct.factor != NULL);
 
     /* ---- starting point (Mehrotra LS, Theta = I) ---- */
     if (x0) { for (int j = 0; j < n; j++) if (x0[j] != x0[j]) { x0 = NULL; break; } }
@@ -1810,6 +1815,8 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
                                 tmpm, tmpn, dxA, y) == 0;
         }
         if (!started) {
+            Kd = malloc((size_t)m * m * sizeof(*Kd));
+            if (!Kd) { IPMQP_FREE(); return IPM_MEMORY; }
             for (int j = 0; j < n; j++) D[j] = 1.0;   /* theta = I */
             SpChol *L0 = NULL; double d0 = 1e-9;
             for (int tr = 0; tr < 6 && !L0; tr++) {
@@ -1852,6 +1859,7 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
         for (int j = 0; j < n; j++) { x[j] += dxg + 1e-6; z[j] += dzg + 1e-6; }
     }
 
+    int exact = large && direct.factor;
     double bnorm = 1.0, cnorm = 1.0;
     for (int i = 0; i < m; i++) { double a = fabs(b[i]); if (a > bnorm) bnorm = a; }
     for (int j = 0; j < n; j++) { double a = fabs(c[j]); if (a > cnorm) cnorm = a; }
@@ -1887,19 +1895,34 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
         if (feas_p <= tol_pfeas && pobj < g_obj_lower) { g_obj_cut_hit = 1; status = IPM_MAXITER; break; }
         if (getenv("GMB_DBG") && (it % 5 == 0))
             fprintf(stderr, "spqp it=%d feas_p=%.3g feas_d=%.3g gap=%.3g mu=%.3g\n", it, feas_p, feas_d, gap, mu);
-        if (feas_p <= tol_pfeas && feas_d <= tol_dfeas && gap <= tol_gap) { status = IPM_OPTIMAL; break; }
+        if (feas_p <= tol_pfeas && feas_d <= tol_dfeas && gap <= tol_gap) {
+            /* Complementarity alone can understate the actual objective
+             * gap when the equality residual still carries a dual weight. */
+            double dobj = 0.0;
+            if (exact) {
+                for (int i = 0; i < m; i++) dobj += b[i] * y[i];
+                for (int j = 0; j < n; j++) dobj -= 0.5 * Qx[j] * x[j];
+            }
+            if (!exact || fabs(pobj-dobj) <= tol_gap * (1.0 + fabs(pobj))) {
+                status = IPM_OPTIMAL;
+                break;
+            }
+        }
 
         /* M = Q + D, D = (z+dd)/(x+dp) (Vanderbei) */
         double mx = 0.0, mz = 0.0;
         for (int j = 0; j < n; j++) { mx += x[j]; mz += z[j]; }
         mx /= (double)n; mz /= (double)n;
-        double delta = 1e-6;
+        /* Preserve the exact complementarity equations on large augmented
+         * systems. The dual-block shift protects the quasi-definite pivots. */
+        double delta = exact ? 1e-9 : 1e-6;
         /* Once only stationarity remains, let the regularization shrink with
          * complementarity. A fixed perturbation can dominate the final
          * Newton step when the Hessian has flat directions. */
         if (feas_p <= tol_pfeas && gap <= tol_gap)
             delta = fmax(1e-12, fmin(delta, mu));
-        double dp = delta * (1.0 + mx), dd = delta * (1.0 + mz);
+        double dp = exact ? 0.0 : delta * (1.0 + mx);
+        double dd = exact ? 0.0 : delta * (1.0 + mz);
         for (int j = 0; j < n; j++) D[j] = (z[j] + dd) / (x[j] + dp);
         for (int p = 0; p < nnzQ; p++) Mval[p] = Qval[p];
         for (int j = 0; j < n; j++) Mval[diagpos[j]] += D[j];
@@ -1912,6 +1935,9 @@ legacy:
         /* A rejected direct or condensed step recomputes both RHS solves
          * from the current iterate with the original Schur factorization. */
         if (!Lc && !use_direct) {
+            if (!W) W = malloc((size_t)n * m * sizeof(*W));
+            if (!Kd) Kd = malloc((size_t)m * m * sizeof(*Kd));
+            if (!W || !Kd) { status = IPM_MEMORY; break; }
             Lm = dense_q ? qp_chol_dense_block(n, dense_q, Qptr, Qrow, Mval) : NULL;
             if (!Lm) Lm = spchol_factor(n, Qptr, Qrow, Mval);
             if (!Lm) { status = IPM_SINGULAR; break; }

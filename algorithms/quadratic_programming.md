@@ -61,6 +61,11 @@ $\delta=10^{-6}$ at the start, and replaces the second equation by
 $A\Delta x+\delta\Delta y=-r_p$. Once the primal residual and gap pass their
 tolerances, the sparse engine tries $\delta=\max(10^{-12},\min(10^{-6},\mu))$
 to reduce the perturbation in the final stationarity steps.
+For the large sparse augmented route, PRIMAL uses the exact diagonal
+$D_{jj}=z_j/x_j$ and starts the dual shift at $10^{-9}$. Before accepting
+an optimum on this route, PRIMAL also evaluates the primal and dual
+objectives. A small complementarity product alone can miss the gap when
+the residual of an equality carries a large multiplier.
 The dense engine (`ipm_solve_std`) factors the augmented matrix
 $\begin{pmatrix}-(Q+D+\delta I)&A^\top\\A&-\delta I\end{pmatrix}$ with
 $\delta=10^{-8}$ (raised by a factor of 100 if the factorization fails). The two
@@ -111,15 +116,22 @@ The augmented form saves the work of forming $M^{-1}A^\top$ and lets the
 fill in the factor determine the cost of triangular solves.
 
 `qp_direct_init` and `qp_direct_solve` in [`ipm.c`](../ipm.c) use
-`spqd_*` for standard forms with $n\ge48$, $m+n\le1000$, at most
-$8n$ stored Hessian entries and $10m$ entries in $A$. The route applies
-when private-slack condensation is unavailable. It checks each direction
+`spqd_*` for standard forms with $n\ge48$, at most $8n$ stored Hessian
+entries and $10m$ entries in $A$, and either $m+n\le1000$ or $m>600$.
+The route applies when private-slack condensation is unavailable. For
+$m>600$, PRIMAL uses an approximate degree ordering on a quotient graph.
+Each eliminated neighbourhood is kept as one shared clique. The symbolic
+factorization finds contiguous runs at the ends of columns so the numerical
+factorization can update these entries with sequential memory access.
+The solver allocates the potentially dense Schur workspace only on fallback.
+The solver checks each direction
 in the original regularized equations, using the same residual criteria
 as the condensed route below. One refinement step reuses the factor.
 If factorization or a direction check fails, the iteration computes
 both directions by the original Schur complement. Test `T342` checks
 the primal solution, equality and bound multipliers, and objective
-on coupled quadratic pairs.
+on coupled quadratic pairs. Test `T353` extends the check to a standard
+form with 960 rows.
 
 ### Compacting bounds and reusing the pattern at startup
 
@@ -343,10 +355,11 @@ working set cannot supply a verified point.
 
 `std_route_method` (`primal_std.c`) sends a model with a quadratic objective to
 
-- the **sparse QP engine** `ipm_solve_qp_csc` if $n>150$, $m\le600$ and the caller
-  did not select a simplex optimizer; if the Hessian of the standard form is dense
-  (more than 30% of the lower triangle) that route hands the model to the dense engine
-  instead (`solve_std_routed_impl`, method 3);
+- the **sparse QP engine** `ipm_solve_qp_csc` if $n>150$ and the caller
+  did not select a simplex optimizer. For $m>600$, the route requires default
+  correctors and at most $8n$ stored Hessian entries and $10m$ entries in $A$.
+  If the Hessian fills more than 30% of its lower triangle, method 3 hands
+  the model to the dense engine (`solve_std_routed_impl`);
 - the **dense engine** `ipm_solve_std` otherwise (method 1).
 
 Inside the dense route, the solver can try the sparse engine first when the

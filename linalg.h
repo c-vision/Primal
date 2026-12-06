@@ -219,6 +219,8 @@ void spldl_free(SpLdl *L);
  * The pattern is fixed until free; factor must succeed before solve. */
 typedef struct SpQd SpQd;
 SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign);
+/* Large sparse QP variant with quotient-graph ordering and vectorizable updates. */
+SpQd *spqd_analyze_large(int n, const int *Ap, const int *Ai, const int *sign);
 int spqd_factor(SpQd *F, const double *Ax, double regularization);
 /* Numeric refactorization of an already regularized SPD matrix. */
 int spqd_factor_unscaled(SpQd *F, const double *Ax);

@@ -5,6 +5,7 @@ import ctypes as C
 import json
 import math
 import os
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -261,12 +262,14 @@ def solve_primal(options, qp, result, vectors):
         native.api("getversion", (IP, IP, IP), *(C.byref(v) for v in ver))
         result["version"] = ".".join(str(v.value) for v in ver)
         created = time.perf_counter() - start
+        print("phase: primal_read", file=sys.stderr, flush=True)
         start = time.perf_counter()
         rc = native.call("readdata", (C.c_char_p,), os.fsencode(options.model), check=False)
         result["parse_s"] = time.perf_counter() - start
         if rc:
             result.update(status="read_error", return_code=rc)
             return
+        print("phase: model_check", file=sys.stderr, flush=True)
         start = time.perf_counter()
         loaded = native.model()
         rows, cols, extra = verify_model(qp, loaded)
@@ -283,9 +286,11 @@ def solve_primal(options, qp, result, vectors):
                         b"PRIMAL_DPAR_OPTIMIZER_MAX_TIME", options.limit)
         native.call("putnaintparam", (C.c_char_p, INT), b"PRIMAL_IPAR_NUM_THREADS", 1)
         result["setup_s"] = created + time.perf_counter() - start
+        print("phase: solve", file=sys.stderr, flush=True)
         start = time.perf_counter()
         rc = native.call("optimize", check=False)
         result["solve_s"] = time.perf_counter() - start
+        print("phase: solution_check", file=sys.stderr, flush=True)
         result["return_code"] = rc
         sol, pro = native.scalar("getsolsta", status=True), native.scalar("getprosta", status=True)
         result.update(solsta=sol, prosta=pro)
@@ -328,9 +333,11 @@ def solve_highs(options, qp, highs, parse_s, result, vectors):
         if highs.setOptionValue(name, value) != highspy.HighsStatus.kOk:
             raise ValueError(f"HiGHS rejected {name}={value}")
     result["setup_s"] = time.perf_counter() - start
+    print("phase: solve", file=sys.stderr, flush=True)
     start = time.perf_counter()
     rc = highs.run()
     result["solve_s"] = time.perf_counter() - start
+    print("phase: solution_check", file=sys.stderr, flush=True)
     result["return_code"] = int(rc)
     model_status = highs.getModelStatus()
     result["native_status"] = highs.modelStatusToString(model_status)
@@ -364,6 +371,7 @@ def main():
     options = arg.parse_args()
     result = dict(accepted=False)
     vectors = {}
+    print("phase: reference_read", file=sys.stderr, flush=True)
     try:
         highs, qp, parse_s = read_highs(options.model)
     except ValueError as error:
