@@ -72,6 +72,47 @@ a rango ridotto. Le tolleranze del solver restano quelle dichiarate sul
 modello. Per riprodurre le verifiche vedere [Julia](julia/README.md),
 [YALMIP](integrations/yalmip/README.md) e [AMPL](integrations/ampl/README.md).
 
+## Pilota QP Mittelmann
+
+Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con
+Primal 0.1.8 (sorgenti `bbfd5fc`, Apple clang 21, `-O2`) e HiGHS 1.15.1.
+Tre processi per istanza e per solver, con ordine alternato e un thread.
+Il limite esterno è di 12 s per processo. I due solver leggono i QPS
+originali archiviati dagli autori. Il verificatore confronta i modelli
+caricati e controlla i residui KKT sul modello originale a `1e-8`.
+La [guida al runner](docs/mittelmann.md) documenta formule, file e ripresa.
+La [tabella Mittelmann](https://plato.asu.edu/ftp/qpbench.html) usa un altro
+host e un limite di un'ora. Il pilota riporta il confronto locale.
+
+Le mediane misurano la sola chiamata di solve. Il grassetto evidenzia il
+più rapido quando tutti e tre i risultati di entrambi i solver rispettano
+il criterio. I limiti di processo comprendono anche il caricamento.
+
+| Istanza | Primal solve (ms) | Primal verificati | HiGHS solve (ms) | HiGHS verificati |
+|---|---:|---:|---:|---:|
+| `HS21` | 0.0248 | 3/3 | 0.3302 | 0/3 |
+| `HS35` | 0.0506 | 3/3 | 0.3165 | 0/3 |
+| `QAFIRO` | 0.1435 | 3/3 | 0.6002 | 0/3 |
+| `PRIMAL1` | **0.4283** | 3/3 | 16.6117 | 3/3 |
+| `CVXQP1_S` | **0.5462** | 3/3 | 1.2273 | 3/3 |
+| `CVXQP1_M` | Limite 12 s | 0/3 | 47.7549 | 3/3 |
+| `CVXQP1_L` | Limite 12 s | 0/3 | Limite 12 s | 0/3 |
+
+Primal supera il criterio in **5 istanze su 7** (15/21 solve). HiGHS lo
+supera in **3 su 7** (9/21 solve). Su `HS21`, `HS35` e `QAFIRO` HiGHS
+restituisce `Optimal` con un massimo errore KKT rispettivamente di
+`3.85e-7`, `2.61e-8` e `4.70e-5`. `HS21` include la costante `-100`
+del QPS e ha obiettivo verificato `-99.96`. `PRIMAL1` ha obiettivo
+verificato `-0.035012965733477`. Per entrambi, il limite interno
+cambia il percorso di Primal. Il pilota usa il limite esterno.
+
+Su `CVXQP1_M` HiGHS passa in 47.75 ms e Primal raggiunge il limite
+in tutte le prove. Su `CVXQP1_L` entrambi raggiungono il limite.
+Il picco del processo Primal su `CVXQP1_L` è **14.6 GiB** con questo
+budget, compresi runner e verificatore. I test sintetici confermano
+ottimo, certificato d'inammissibilità, file invalido e timeout.
+La ripresa ha riutilizzato i 42 record senza avviare altre solve.
+
 ## 1. Come si esegue
 
 ```sh

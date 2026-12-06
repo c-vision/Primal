@@ -396,6 +396,12 @@ density `0.25`, Primal takes **0.241 ms** (median of 21 runs) and Clarabel
 [wider cone benchmark](BENCHMARKS.md#wide-cone-benchmarks)
 includes sizes up to 64 free coordinates.
 
+### Mittelmann QP pilot
+
+The [pilot runner](docs/mittelmann.md) uses the archived Maros–Mészáros QPS
+files. It cross-checks the parsed models and verifies objectives and KKT
+residuals on the original data. [Pilot results](BENCHMARKS.md#pilota-qp-mittelmann)
+
 ### Public instance sets
 
 As of 2026-12-05, the table covers **49 verified wins across 49 public
