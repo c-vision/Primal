@@ -56,6 +56,19 @@ time covers `PRIMAL_optimize`. HiGHS solve time covers `Highs.run`. The PRIMAL
 model cross-check is timed separately. RSS includes the Python worker and
 its sparse verification data.
 
+## Large QP pilot
+
+Use the same library, compiler flags and pinned archives as above.
+The runner records which phase was interrupted if a worker runs out of
+time or memory.
+
+```sh
+python tools/mittelmann_qp.py --cases CONT-201 BOYD2 \
+  --library out/mittelmann/build/libprimal.dylib \
+  --build 'Apple clang -std=c99 -O2 -Wall -Wextra -Werror -pedantic' \
+  --out out/mittelmann/large-qp --wall-limit 60 --memory-limit-mib 8192
+```
+
 ## What the verifier checks
 
 HiGHS reads the original QPS independently. For PRIMAL the verifier aligns

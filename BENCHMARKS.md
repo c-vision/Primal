@@ -138,6 +138,28 @@ Il picco RSS di Primal su `CVXQP1_L` scende da 14,6 a **1,87 GiB**
 a parità di budget. Il percorso evita la matrice di Schur densa finché
 il fattore sparso fornisce direzioni valide.
 
+### QP di grandi dimensioni
+
+Prove singole sui QPS originali, Apple M5 Max, Apple clang 21 `-O2`,
+HiGHS 1.15.1, un thread, limite per processo di 60 s e 8 GiB di RSS.
+Il verificatore ricostruisce i KKT a `1e-8` sul modello originale.
+Lettura e solve misurano le rispettive chiamate del solver. Il wall include
+anche avvio del processo, confronto dei modelli e verifica della soluzione.
+
+| Data | Istanza | Variabili × vincoli | Solver | Lettura (s) | Solve (s) | Wall (s) | RSS (MiB) | Esito |
+|---|---|---:|---|---:|---:|---:|---:|---|
+| 2026-12-06 | `CONT-201` | 40.397 × 40.198 | Primal `a8e5091` | 35,123 | 14,360 | 49,878 | 335,3 | Ottimo verificato |
+| 2026-12-06 | `CONT-201` | 40.397 × 40.198 | HiGHS | — | — | 60,013 | 797,4 | Limite durante il solve |
+| 2026-12-10 | `CONT-201` | 40.397 × 40.198 | Primal | 0,070 | 14,759 | 15,845 | 337,0 | Ottimo verificato |
+| 2026-12-10 | `CONT-201` | 40.397 × 40.198 | HiGHS | — | — | 60,010 | 797,3 | Limite durante il solve |
+
+Su `CONT-201` entrambe le build Primal restituiscono l'obiettivo
+`0.192483371011835`, gli stessi vettori primali e duali e un massimo
+errore KKT di `1.68e-9`.
+Il lettore indicizza i nomi di righe e colonne e riusa i nomi già
+validati per popolare il task. Il guadagno end-to-end viene dalla lettura.
+[Comando riproducibile](docs/mittelmann.md#large-qp-pilot)
+
 ## 1. Come si esegue
 
 ```sh

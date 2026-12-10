@@ -38,11 +38,14 @@
  *  - Q terms are NOT supported in LP (write MPS instead)
  */
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "mpsio.h"
+#include "primal_priv.h"
 
 /* Shortest decimal that reads back as the exact same double: 15, 16 or 17
  * significant digits, whichever comes first.  A fixed "%.17g" always prints 17
@@ -63,8 +66,6 @@ static const char *num_g(double v) {
     return b;
 }
 #include "cbf.h"
-
-#define INF INFINITY
 
 /* ================= token stream ================= */
 typedef struct {
@@ -319,32 +320,59 @@ static void ipush(IArr *v, int x) {
     v->a[v->n++] = x;
 }
 
-/* name -> index lookup */
-typedef struct { char **nm; int n, cap; } Names;
-/* Name -> index, exact and CASE SENSITIVE (ROW0 and row0 are two names in
- * either format), by linear scan: reading a model with N distinct rows or
- * columns costs O(N^2) comparisons, which is fine for the files here and is the
- * first thing to replace if a large MPS ever has to be parsed.  create=1 appends
- * and returns the new index; create=0 answers -1, which is how the reader says
- * "this token is not one of my names" without distinguishing it from an empty
- * table.  The strings are duplicated on insert, so names_free owns them. */
+/* Keep file order in nm and use a separate index for exact, case-sensitive
+ * lookups. A slot stores a name index plus one, leaving zero for empty. */
+typedef struct { char **nm; int *slots; int n, cap; } Names;
+
+static size_t names_slot(const Names *N, const char *s) {
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        hash = (hash ^ *p) * UINT64_C(1099511628211);
+    size_t mask = 2 * (size_t)N->cap - 1;
+    size_t slot = (size_t)hash & mask;
+    while (N->slots[slot] && strcmp(N->nm[N->slots[slot] - 1], s) != 0)
+        slot = (slot + 1) & mask;
+    return slot;
+}
+
+/* create appends a previously unseen name. Existing names keep their indices. */
 static int names_get(Names *N, const char *s, int create) {
-    for (int i = 0; i < N->n; i++)
-        if (strcmp(N->nm[i], s) == 0) return i;
+    size_t slot = N->cap ? names_slot(N, s) : 0;
+    if (N->cap && N->slots[slot]) return N->slots[slot] - 1;
     if (!create) return -1;
     if (N->n == N->cap) {
-        N->cap = N->cap ? N->cap * 2 : 16;
-        char **nn = (char **)realloc(N->nm, (size_t)N->cap * sizeof(char *));
-        if (!nn) { fprintf(stderr, "out of memory\n"); exit(1); }
+        size_t cap = N->cap ? (size_t)N->cap * 2 : 16;
+        if (cap > INT_MAX || cap > SIZE_MAX / sizeof(*N->nm) ||
+            cap > SIZE_MAX / 2 / sizeof(*N->slots)) {
+            fprintf(stderr, "too many model names\n"); exit(1);
+        }
+        char **nn = realloc(N->nm, cap * sizeof(*nn));
+        int *slots = calloc(2 * cap, sizeof(*slots));
+        if (!nn || !slots) { fprintf(stderr, "out of memory\n"); exit(1); }
+        free(N->slots);
         N->nm = nn;
+        N->slots = slots;
+        N->cap = (int)cap;
+        for (int i = 0; i < N->n; i++) N->slots[names_slot(N, N->nm[i])] = i + 1;
+        slot = names_slot(N, s);
     }
     N->nm[N->n] = xstrdup(s);
+    N->slots[slot] = N->n + 1;
     return N->n++;
 }
 /* Release a name table and every duplicated string it owns. */
 static void names_free(Names *N) {
     for (int i = 0; i < N->n; i++) free(N->nm[i]);
     free(N->nm);
+    free(N->slots);
+}
+
+/* The MPS reader has already checked uniqueness and allocated an empty
+ * task's name tables. Move the owned strings into their final slots. */
+static void names_move(Names *N, char **dest) {
+    if (!N->n) return;
+    memcpy(dest, N->nm, (size_t)N->n * sizeof(*dest));
+    memset(N->nm, 0, (size_t)N->n * sizeof(*N->nm));
 }
 
 /* A number is a token that strtod consumes ENTIRELY.  The whole-token rule is
@@ -756,7 +784,7 @@ static PRIMALrescodee lp_write(PRIMALtask_t t, FILE *f) {
  * with duplicate row or column names is refused before anything reaches the
  * task.  Returns PRIMAL_RES_OK or ERR_FILE/ERR_ALLOC. */
 static PRIMALrescodee mps_read(PRIMALtask_t t, const Toks *T) {
-    Names rows = {0, 0, 0}, cols = {0, 0, 0};
+    Names rows = {0}, cols = {0};
     char *rty = NULL;               /* row type chars 'N','L','G','E' */
     int objrow = -1;
     int nvar = 0;
@@ -784,33 +812,23 @@ static PRIMALrescodee mps_read(PRIMALtask_t t, const Toks *T) {
         while (i < T->n && !tok_is(T, i, "ROWS")) i++;
         if (i == T->n) return PRIMAL_RES_ERR_FILE;
         i++;
-        int cap = 16;
-        rows.nm = (char **)malloc((size_t)cap * sizeof(char *));
-        rty = (char *)malloc((size_t)cap);
-        if (!rows.nm || !rty) return PRIMAL_RES_ERR_ALLOC;
-        rows.cap = cap;
+        int cap = 0;
         while (i < T->n && !is_mps_section(T->tok[i])) {
             if (i + 1 >= T->n) { rc = PRIMAL_RES_ERR_FILE; goto fail; }
             const char *ty = T->tok[i++];
             const char *nm = T->tok[i++];
-            /* Two rows with one name are not a label problem but a model one:
-             * every section below looks rows up by name, names_get answers the
-             * FIRST occurrence, and the second row receives no entries at all.
-             * Refused here, where nothing has reached the task yet. */
-            for (int k = 0; k < rows.n; k++)
-                if (teq(rows.nm[k], nm)) { rc = PRIMAL_RES_ERR_FILE; goto fail; }
-            if (rows.n == rows.cap) {
-                rows.cap *= 2;
-                char **nn = (char **)realloc(rows.nm, (size_t)rows.cap * sizeof(char *));
-                char *nt = (char *)realloc(rty, (size_t)rows.cap);
-                if (!nn || !nt) { rc = PRIMAL_RES_ERR_ALLOC; goto fail; }
-                rows.nm = nn; rty = nt;
-            }
             if (strlen(ty) != 1 || !strchr("NLGE", ty[0])) { rc = PRIMAL_RES_ERR_FILE; goto fail; }
-            rty[rows.n] = ty[0];
-            rows.nm[rows.n] = xstrdup(nm);
-            if (ty[0] == 'N' && objrow < 0) objrow = rows.n;
-            rows.n++;
+            int next = rows.n;
+            int row = names_get(&rows, nm, 1);
+            /* An ambiguous row would receive no entries in later sections. */
+            if (row != next) { rc = PRIMAL_RES_ERR_FILE; goto fail; }
+            if (cap < rows.cap) {
+                char *nt = realloc(rty, (size_t)rows.cap);
+                if (!nt) { rc = PRIMAL_RES_ERR_ALLOC; goto fail; }
+                rty = nt; cap = rows.cap;
+            }
+            rty[row] = ty[0];
+            if (ty[0] == 'N' && objrow < 0) objrow = row;
         }
     }
 
@@ -1157,12 +1175,10 @@ static PRIMALrescodee mps_read(PRIMALtask_t t, const Toks *T) {
         else b = PRIMAL_BK_RA;
         rc = PRIMAL_putconbound(t, r, b, rlo[r], rup[r]);
     }
-    /* The names are part of what was read: ROWS entry r and COLUMNS entry j
-     * are constraints r and variables j for every other put here, so the file's
-     * label lands on the index it labels.  Duplicates cannot reach name_put
-     * because pass 1 refused the file. */
-    for (int j = 0; j < nvar && !rc; j++) rc = PRIMAL_putvarname(t, j, cols.nm[j]);
-    for (int r = 0; r < rows.n && !rc; r++) rc = PRIMAL_putconname(t, r, rows.nm[r]);
+    if (!rc) {
+        names_move(&cols, t->varname);
+        names_move(&rows, t->conname);
+    }
     if (!rc && objnm) rc = PRIMAL_putobjname(t, objnm);
     if (!rc && cq_n > 0) {
         for (int r = 0; r < rows.n && !rc; r++) {
@@ -1192,6 +1208,10 @@ static PRIMALrescodee mps_read(PRIMALtask_t t, const Toks *T) {
     if (!rc) rc = PRIMAL_putobjsense(t, sense);
 
 fail:
+    for (int j = 0; j < nvar; j++) {
+        if (csub) free(csub[j].a);
+        if (cval) free(cval[j].a);
+    }
     free(csub); free(cval); free(cj); free(rhs_set);
     free(bl); free(bu); free(vt); free(rlo); free(rup);
     for (int c = 0; c < cone_acc_n; c++) free(ca_mem[c]);
@@ -1216,7 +1236,7 @@ typedef struct {
  * with '[' (the unsupported quadratic syntax) is refused with ERR_FILE.
  * Returns PRIMAL_RES_OK or ERR_FILE/ERR_ALLOC. */
 static PRIMALrescodee lp_read(PRIMALtask_t t, const Toks *T) {
-    Names cols = {0, 0, 0};
+    Names cols = {0};
     LpCon *cons = NULL;
     int ncon = 0, con_cap = 0;
     double *cj = NULL;

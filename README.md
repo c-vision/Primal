@@ -404,6 +404,11 @@ residuals on the original data at `1e-8`. The current build verifies six
 of the seven pilot QPs. Both solvers reach the 12 s process deadline on
 `CVXQP1_L`. [Pilot results](BENCHMARKS.md#pilota-qp-mittelmann)
 
+On `CONT-201` (40,397 variables and 40,198 constraints), Primal verifies
+the optimum at `1e-8` in 15.84 s wall time. Indexed row and column names
+cut QPS reading from 35.12 s to 70 ms.
+[Large QP results](BENCHMARKS.md#qp-di-grandi-dimensioni)
+
 ### Public instance sets
 
 As of 2026-12-05, the table covers **49 verified wins across 49 public

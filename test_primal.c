@@ -7040,6 +7040,38 @@ static void test_t112(void) {
         close_enough(po, 6.0, "G the re-read model still answers 6");
         pend(&p); pend(&q);
     }
+
+    {
+        cur_name = "T112 H large MPS name tables preserve case and file order";
+        const char *path = "/tmp/mc_t112h.mps";
+        FILE *file = fopen(path, "w");
+        check(file != NULL, "H open fixture");
+        if (file) {
+            fputs("NAME namegrow\nROWS\n N cost\n E limit\n E LIMIT\n", file);
+            for (int j = 0; j < 40; j++) fprintf(file, " E r%d\n", j);
+            fputs("COLUMNS\n x limit 1\n X LIMIT 2\n", file);
+            for (int j = 0; j < 40; j++) fprintf(file, " c%d r%d 1\n", j, j);
+            fputs(" x LIMIT 3\nRHS\n rhs limit 2 LIMIT 8\nENDATA\n", file);
+            fclose(file);
+            P p; pbegin(&p);
+            check_rc(PRIMAL_readdata(p.task, path), PRIMAL_RES_OK, "H read");
+            int n = 0, m = 0, var = -1, con = -1;
+            PRIMAL_getnumvar(p.task, &n);
+            PRIMAL_getnumcon(p.task, &m);
+            check(n == 42 && m == 43, "H one column per distinct name");
+            check_rc(PRIMAL_getvarname(p.task, "c39", &var), PRIMAL_RES_OK, "H last column lookup");
+            check_rc(PRIMAL_getconname(p.task, "r39", &con), PRIMAL_RES_OK, "H last row lookup");
+            check(var == 41 && con == 42, "H rehash preserves insertion order");
+            double a = 0.0;
+            check_rc(PRIMAL_getaij(p.task, 2, 0, &a), PRIMAL_RES_OK, "H repeated column entry");
+            close_enough(a, 3.0, "H late entry belongs to x and LIMIT");
+            check_rc(PRIMAL_getaij(p.task, 2, 1, &a), PRIMAL_RES_OK, "H uppercase column entry");
+            close_enough(a, 2.0, "H uppercase X retains its own entry");
+            check_rc(PRIMAL_putvarname(p.task, 0, "X"), PRIMAL_RES_ERR_ARG, "H duplicate rejected after transfer");
+            pend(&p);
+            remove(path);
+        }
+    }
 }
 
 /* ---------------- T113: the solution-violation family ----------------
