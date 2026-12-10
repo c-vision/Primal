@@ -69,6 +69,10 @@ python tools/mittelmann_qp.py --cases CONT-201 BOYD2 \
   --out out/mittelmann/large-qp --wall-limit 60 --memory-limit-mib 8192
 ```
 
+For the repeated `CVXQP1_L` measurement, use `--cases CVXQP1_L` and
+`--solvers primal --runs 3` with the same budgets. Run the HiGHS check
+once with `--solvers highs --runs 1` in a separate output directory.
+
 ## What the verifier checks
 
 HiGHS reads the original QPS independently. For PRIMAL the verifier aligns

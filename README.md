@@ -400,12 +400,29 @@ includes sizes up to 64 free coordinates.
 
 The [pilot runner](docs/mittelmann.md) uses the archived Maros–Mészáros QPS
 files. It cross-checks the parsed models and verifies objectives and KKT
-residuals on the original data at `1e-8`. The current build verifies six
-of the seven pilot QPs. Both solvers reach the 12 s process deadline on
-`CVXQP1_L`, and the latest Primal run reaches 60 s without a verified
-optimum. [Pilot results](BENCHMARKS.md#pilota-qp-mittelmann)
+residuals on the original data at `1e-8`. The 12 s pilot verified six
+of the seven QPs. Primal now also verifies `CVXQP1_L` in all three
+repeats under the 60 s budget.
+[Pilot results](BENCHMARKS.md#pilota-qp-mittelmann) ·
+[Large QP benchmarks](#large-qp-benchmarks)
 
 ### Public instance sets
+
+#### Large QP benchmarks
+
+On the original large QPS instances, both solvers use one thread,
+tolerance `1e-8`, a 60 s process deadline, and an 8 GiB RSS budget.
+Wall time includes loading and solution verification. BOYD2 and
+CVXQP1_L report medians of three verified Primal runs.
+[Large QP results](BENCHMARKS.md#qp-di-grandi-dimensioni)
+
+| instance | vars x cons | Primal wall (s) | HiGHS | Largest Primal KKT error | Verified objective |
+|---|---:|---:|---|---:|---:|
+| CVXQP1_L | 10000 x 5000 | 20.91 | 60 s deadline | 3.54e-10 | 108704799.953147 |
+| CONT-201 | 40397 x 40198 | 13.13 | 60 s deadline | 1.68e-9 | 0.1924833710 |
+| BOYD2 | 93263 x 186531 | 25.71 | 60 s deadline | 3.26e-11 | 21.2567670039 |
+
+#### Other public instances
 
 As of 2026-12-05, the table covers **49 verified wins across 49 public
 instances**. The reference column shows the fastest solver in the
@@ -472,24 +489,13 @@ reading. The benchmark report gives dates, tolerances, protocols and the
 complete results for all 49 public instances, including reference solver
 statuses.
 
-In the original-QPS pilot on 2026-12-06, Primal and HiGHS passed the same
+In the original-QPS comparison on 2026-12-10, Primal and HiGHS passed the same
 KKT checks at `1e-8` in all three runs of the medium QP.
-[Mittelmann QP comparison](BENCHMARKS.md#verifica-del-kkt-sparso)
+[Mittelmann QP comparison](BENCHMARKS.md#qp-di-grandi-dimensioni)
 
-| instance | set | class | vars x cons | Primal median (s) | HiGHS median (s) | result |
+| instance | set | class | vars x cons | Primal solve median (s) | HiGHS solve median (s) | result |
 |---|---|---|---:|---:|---:|---:|
-| CVXQP1_M | Maros-Meszaros | QP | 1000 x 500 | **0.027632** | 0.038742 | 1087511.570077 |
-
-On the original large QPS instances, both solvers use one thread,
-tolerance `1e-8`, a 60 s process deadline, and an 8 GiB RSS budget.
-Wall time includes loading and solution verification. The BOYD2 time is
-the median of three verified Primal runs.
-[Large QP results](BENCHMARKS.md#qp-di-grandi-dimensioni)
-
-| instance | vars x cons | Primal wall (s) | HiGHS | Largest Primal KKT error | Verified objective |
-|---|---:|---:|---|---:|---:|
-| CONT-201 | 40397 x 40198 | 13.13 | 60 s deadline | 1.68e-9 | 0.1924833710 |
-| BOYD2 | 93263 x 186531 | 25.71 | 60 s deadline | 3.26e-11 | 21.2567670039 |
+| CVXQP1_M | Maros-Meszaros | QP | 1000 x 500 | **0.026893** | 0.036476 | 1087511.567762 |
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
 [CBLIB `rsyn0805m` comparison](BENCHMARKS.md#verifica-cblib-rsyn0805m-del-2026-12-05) ·

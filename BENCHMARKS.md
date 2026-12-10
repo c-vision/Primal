@@ -145,8 +145,8 @@ HiGHS 1.15.1, un thread, limite per processo di 60 s e 8 GiB di RSS.
 Il verificatore ricostruisce i KKT a `1e-8` sul modello originale.
 Lettura e solve misurano le rispettive chiamate del solver. Il wall include
 anche avvio del processo, confronto dei modelli e verifica della soluzione.
-La riga finale di Primal su `BOYD2` riporta le mediane di tre prove
-e il picco RSS massimo. Le altre righe sono prove singole.
+Le righe con 3/3 riportano le mediane di tre prove e il picco RSS
+massimo. Le altre righe sono prove singole.
 
 | Data | Istanza | Variabili × vincoli | Solver | Lettura (s) | Solve (s) | Wall (s) | RSS (MiB) | Esito |
 |---|---|---:|---|---:|---:|---:|---:|---|
@@ -158,7 +158,9 @@ e il picco RSS massimo. Le altre righe sono prove singole.
 | 2026-12-10 | `BOYD2` | 93.263 × 186.531 | HiGHS | — | — | 60,009 | 519,6 | Limite durante il solve |
 | 2026-12-10 | `CONT-201` | 40.397 × 40.198 | Primal con coda di priorità | 0,065 | 12,728 | 13,125 | 332,7 | Ottimo verificato |
 | 2026-12-10 | `BOYD2` | 93.263 × 186.531 | Primal con coda di priorità | 0,157 | 24,794 | 25,709 | 423,9 | Ottimo verificato 3/3 |
-| 2026-12-10 | `CVXQP1_L` | 10.000 × 5.000 | Primal con coda di priorità | — | — | 60,029 | 1.908,4 | Limite durante il solve |
+| 2026-12-10 | `CVXQP1_L` | 10.000 × 5.000 | Primal `eb0425a` | — | — | 60,029 | 1.908,4 | Limite durante il solve |
+| 2026-12-10 | `CVXQP1_L` | 10.000 × 5.000 | Primal con shift duale scalato | 0,019 | 20,626 | 20,905 | 1.910,3 | Ottimo verificato 3/3 |
+| 2026-12-10 | `CVXQP1_L` | 10.000 × 5.000 | HiGHS | — | — | 60,004 | 124,5 | Limite durante il solve |
 
 Su `CONT-201` le tre build Primal restituiscono l'obiettivo
 `0.192483371011835`, gli stessi vettori primali e duali e un massimo
@@ -170,6 +172,24 @@ Su `BOYD2` il sistema sparso ha 466.316 vertici. Nelle tre prove Primal
 verifica l'obiettivo `21.25676700386612` con massimo errore KKT
 `3.26e-11`, in 25,48–26,61 s di processo.
 [Comando riproducibile](docs/mittelmann.md#large-qp-pilot)
+
+Su `CVXQP1_L` lo shift duale del KKT varia con la scala dei coefficienti
+dell'obiettivo. La build precedente scendeva a `4.12e-13` di
+complementarità relativa, ma aveva ancora un residuo primale interno
+di `2.03e-5` alla trentesima iterazione. La build aggiornata verifica
+`108704799.95314738` in tutte e tre le prove. Sul QPS originale il
+residuo primale è `1.08e-10`, il residuo duale misurato è zero e il
+gap relativo è `3.54e-10`. I tempi complessivi sono 19,55–24,07 s.
+[Shift del KKT](algorithms/quadratic_programming.md#the-newton-system)
+
+Nello stesso giro, tre prove alternate per solver su `CVXQP1_M`
+rispettano tutte il criterio a `1e-8`. Le mediane del solo solve
+sono **26,893 ms** per Primal e 36,476 ms per HiGHS. Il massimo errore
+KKT di Primal è `5.25e-10`.
+
+La build aggiornata conferma un ottimo verificato anche nei due
+controlli singoli su `CONT-201` (12,57 s complessivi, massimo KKT
+`1.68e-9`) e `BOYD2` (24,83 s, massimo KKT `4.57e-11`).
 
 ## 1. Come si esegue
 

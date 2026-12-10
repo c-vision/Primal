@@ -62,10 +62,20 @@ $A\Delta x+\delta\Delta y=-r_p$. Once the primal residual and gap pass their
 tolerances, the sparse engine tries $\delta=\max(10^{-12},\min(10^{-6},\mu))$
 to reduce the perturbation in the final stationarity steps.
 For the large sparse augmented route, PRIMAL uses the exact diagonal
-$D_{jj}=z_j/x_j$ and starts the dual shift at $10^{-9}$. Before accepting
-an optimum on this route, PRIMAL also evaluates the primal and dual
-objectives. A small complementarity product alone can miss the gap when
-the residual of an equality carries a large multiplier.
+$D_{jj}=z_j/x_j$. It chooses the dual shift using the objective coefficient
+scale in standard form,
+
+$$
+s=\max\left(1,\lVert c\rVert_\infty,\max_{i,j}|Q_{ij}|\right),
+\qquad \delta=\max(10^{-12},10^{-9}/s).
+$$
+
+Multiplying the objective by a positive constant multiplies the dual
+multipliers by the same constant. Reducing the shift as the objective
+scale grows limits the perturbation $\delta\Delta y$ in the equality
+equations. Before accepting an optimum, PRIMAL also evaluates the primal
+and dual objectives. A small complementarity product alone can miss the
+gap when the residual of an equality carries a large multiplier.
 The dense engine (`ipm_solve_std`) factors the augmented matrix
 $\begin{pmatrix}-(Q+D+\delta I)&A^\top\\A&-\delta I\end{pmatrix}$ with
 $\delta=10^{-8}$ (raised by a factor of 100 if the factorization fails). The two
@@ -136,7 +146,9 @@ If factorization or a direction check fails, the iteration computes
 both directions by the original Schur complement. Test `T342` checks
 the primal solution, equality and bound multipliers, and objective
 on coupled quadratic pairs. Test `T353` extends the check to standard
-forms with 960 and 2,400 rows, covering both pivot selectors.
+forms with 960 and 2,400 rows, covering both pivot selectors. It also
+multiplies the 960-row objective by $10^5$ and checks the same
+primal optimum and the rescaled multipliers.
 
 ### Compacting bounds and reusing the pattern at startup
 

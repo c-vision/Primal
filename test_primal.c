@@ -23596,7 +23596,7 @@ static void t342_sparse_trace(void *handle, const char *message) {
     if (strstr(message, "sparse interior point relaxation solved")) *(int *)handle = 1;
 }
 
-static void t342_sparse_qp(int pairs, int require_sparse) {
+static void t342_sparse_qp(int pairs, int require_sparse, double curvature) {
     int vars = 2*pairs;
     P p; pbegin(&p);
     PRIMALtask_t t = p.task;
@@ -23608,9 +23608,9 @@ static void t342_sparse_qp(int pairs, int require_sparse) {
         PRIMAL_putvarbound(t, j+1, PRIMAL_BK_LO, 0.0, 0.0);
         PRIMAL_putarow(t, i, 2, (int[]){j,j+1}, (double[]){1.0,1.0});
         PRIMAL_putconbound(t, i, PRIMAL_BK_FX, 1.0, 1.0);
-        PRIMAL_putqobjij(t, j, j, 1.0);
-        PRIMAL_putqobjij(t, j+1, j, 0.5);
-        PRIMAL_putqobjij(t, j+1, j+1, 2.0);
+        PRIMAL_putqobjij(t, j, j, curvature);
+        PRIMAL_putqobjij(t, j+1, j, 0.5*curvature);
+        PRIMAL_putqobjij(t, j+1, j+1, 2.0*curvature);
     }
     int saw_sparse = 0;
     if (require_sparse)
@@ -23628,8 +23628,8 @@ static void t342_sparse_qp(int pairs, int require_sparse) {
         double first = i%2 ? 0.6 : 0.75;
         xerr = fmax(xerr, fabs(x[2*i]-first));
         xerr = fmax(xerr, fabs(x[2*i+1]-(1.0-first)));
-        yerr = fmax(yerr, fabs(y[i]+(i%2 ? 1.1 : 0.875)));
-        uerr = fmax(uerr, fabs(upper[2*i]-(i%2 ? 0.3 : 0.0)));
+        yerr = fmax(yerr, fabs(y[i]/curvature+(i%2 ? 1.1 : 0.875)));
+        uerr = fmax(uerr, fabs(upper[2*i]/curvature-(i%2 ? 0.3 : 0.0)));
     }
     check(xerr <= 1e-7 && yerr <= 1e-7 && uerr <= 1e-7, "analytical primal and dual points");
     double obj = NAN, dual = NAN, pr = INFINITY, pv = INFINITY;
@@ -23637,16 +23637,18 @@ static void t342_sparse_qp(int pairs, int require_sparse) {
     check_rc(PRIMAL_getsolutioninfo(t, PRIMAL_SOL_ITR, &obj, &pr, &pv, NULL, NULL, NULL,
                                    &dual, &dr, &dv, NULL, NULL),
              PRIMAL_RES_OK, "original solution metrics");
-    check(fabs(obj-35.9*(pairs/80.0)) <= 1e-7 && fabs(obj-dual) <= 1e-8*(1.0+fabs(obj)+fabs(dual)),
+    check(fabs(obj/curvature-35.9*(pairs/80.0)) <= 1e-7 &&
+          fabs(obj-dual) <= 1e-8*(1.0+fabs(obj)+fabs(dual)),
           "analytical objective and duality gap");
-    check(fmax(fmax(pr,pv),fmax(dr,dv)) <= 1e-8, "primal and dual residuals");
+    check(fmax(pr,pv) <= 1e-8 && fmax(dr,dv)/curvature <= 1e-8,
+          "primal and scaled dual residuals");
     pend(&p);
 }
 
 static void test_t342(void) {
     cur_name = "T342 direct sparse QP with equalities and bounds";
-    t342_sparse_qp(80, 0);
-    t342_sparse_qp(20, 0);
+    t342_sparse_qp(80, 0, 1.0);
+    t342_sparse_qp(20, 0, 1.0);
 }
 
 /* The QP compacts the inequality and bound slacks around the equality.
@@ -24218,9 +24220,11 @@ static void test_t352(void) {
 /* 640 equalities and 320 upper bounds give 960 standard rows. */
 static void test_t353(void) {
     cur_name = "T353 large sparse QP uses the augmented KKT";
-    t342_sparse_qp(640, 1);
+    t342_sparse_qp(640, 1, 1.0);
     cur_name = "T353 large sparse QP orders pivots with the indexed heap";
-    t342_sparse_qp(1600, 1);
+    t342_sparse_qp(1600, 1, 1.0);
+    cur_name = "T353 large sparse QP with high curvature";
+    t342_sparse_qp(640, 1, 1e5);
 }
 
 /* test runner: executes all tests and prints the pass/fail summary. */

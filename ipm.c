@@ -1864,6 +1864,10 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
     for (int i = 0; i < m; i++) { double a = fabs(b[i]); if (a > bnorm) bnorm = a; }
     for (int j = 0; j < n; j++) { double a = fabs(c[j]); if (a > cnorm) cnorm = a; }
     for (int p = 0; p < nnzQ; p++) { double a = fabs(Qval[p]); if (a > cnorm) cnorm = a; }
+    /* Multiplying the objective by a factor multiplies the dual step by
+     * that factor. Scale its diagonal shift inversely to keep the induced
+     * equality residual small, with a positive floor for the pivots. */
+    double exact_shift = fmax(1e-12, 1e-9 / cnorm);
 
     int status = IPM_MAXITER, no_progress = 0;
     for (int it = 0; it < max_iter; it++) {
@@ -1915,7 +1919,7 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
         mx /= (double)n; mz /= (double)n;
         /* Preserve the exact complementarity equations on large augmented
          * systems. The dual-block shift protects the quasi-definite pivots. */
-        double delta = exact ? 1e-9 : 1e-6;
+        double delta = exact ? exact_shift : 1e-6;
         /* Once only stationarity remains, let the regularization shrink with
          * complementarity. A fixed perturbation can dominate the final
          * Newton step when the Hessian has flat directions. */
