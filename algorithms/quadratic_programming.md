@@ -120,7 +120,12 @@ fill in the factor determine the cost of triangular solves.
 entries and $10m$ entries in $A$, and either $m+n\le1000$ or $m>600$.
 The route applies when private-slack condensation is unavailable. For
 $m>600$, PRIMAL uses an approximate degree ordering on a quotient graph.
-Each eliminated neighbourhood is kept as one shared clique. The symbolic
+Each eliminated neighbourhood is kept as one shared clique. On graphs
+with more than 4,096 vertices an indexed min-heap maintains the estimated
+degrees. It breaks ties by vertex index, as the scan does on smaller
+graphs. Removing a pivot or updating one heap key takes $O(\log N)$ time
+for $N$ live vertices. The work to update the graph depends on the
+cliques involved in each elimination. The symbolic
 factorization finds contiguous runs at the ends of columns so the numerical
 factorization can update these entries with sequential memory access.
 The solver allocates the potentially dense Schur workspace only on fallback.
@@ -130,8 +135,8 @@ as the condensed route below. One refinement step reuses the factor.
 If factorization or a direction check fails, the iteration computes
 both directions by the original Schur complement. Test `T342` checks
 the primal solution, equality and bound multipliers, and objective
-on coupled quadratic pairs. Test `T353` extends the check to a standard
-form with 960 rows.
+on coupled quadratic pairs. Test `T353` extends the check to standard
+forms with 960 and 2,400 rows, covering both pivot selectors.
 
 ### Compacting bounds and reusing the pattern at startup
 

@@ -402,12 +402,8 @@ The [pilot runner](docs/mittelmann.md) uses the archived Maros–Mészáros QPS
 files. It cross-checks the parsed models and verifies objectives and KKT
 residuals on the original data at `1e-8`. The current build verifies six
 of the seven pilot QPs. Both solvers reach the 12 s process deadline on
-`CVXQP1_L`. [Pilot results](BENCHMARKS.md#pilota-qp-mittelmann)
-
-On `CONT-201` (40,397 variables and 40,198 constraints), Primal verifies
-the optimum at `1e-8` in 15.84 s wall time. Indexed row and column names
-cut QPS reading from 35.12 s to 70 ms.
-[Large QP results](BENCHMARKS.md#qp-di-grandi-dimensioni)
+`CVXQP1_L`, and the latest Primal run reaches 60 s without a verified
+optimum. [Pilot results](BENCHMARKS.md#pilota-qp-mittelmann)
 
 ### Public instance sets
 
@@ -483,6 +479,17 @@ KKT checks at `1e-8` in all three runs of the medium QP.
 | instance | set | class | vars x cons | Primal median (s) | HiGHS median (s) | result |
 |---|---|---|---:|---:|---:|---:|
 | CVXQP1_M | Maros-Meszaros | QP | 1000 x 500 | **0.027632** | 0.038742 | 1087511.570077 |
+
+On the original large QPS instances, both solvers use one thread,
+tolerance `1e-8`, a 60 s process deadline, and an 8 GiB RSS budget.
+Wall time includes loading and solution verification. The BOYD2 time is
+the median of three verified Primal runs.
+[Large QP results](BENCHMARKS.md#qp-di-grandi-dimensioni)
+
+| instance | vars x cons | Primal wall (s) | HiGHS | Largest Primal KKT error | Verified objective |
+|---|---:|---:|---|---:|---:|
+| CONT-201 | 40397 x 40198 | 13.13 | 60 s deadline | 1.68e-9 | 0.1924833710 |
+| BOYD2 | 93263 x 186531 | 25.71 | 60 s deadline | 3.26e-11 | 21.2567670039 |
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
 [CBLIB `rsyn0805m` comparison](BENCHMARKS.md#verifica-cblib-rsyn0805m-del-2026-12-05) ·

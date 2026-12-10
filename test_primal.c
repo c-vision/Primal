@@ -24219,6 +24219,8 @@ static void test_t352(void) {
 static void test_t353(void) {
     cur_name = "T353 large sparse QP uses the augmented KKT";
     t342_sparse_qp(640, 1);
+    cur_name = "T353 large sparse QP orders pivots with the indexed heap";
+    t342_sparse_qp(1600, 1);
 }
 
 /* test runner: executes all tests and prints the pass/fail summary. */

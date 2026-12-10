@@ -140,24 +140,35 @@ il fattore sparso fornisce direzioni valide.
 
 ### QP di grandi dimensioni
 
-Prove singole sui QPS originali, Apple M5 Max, Apple clang 21 `-O2`,
+QPS originali, Apple M5 Max, Apple clang 21 `-O2`,
 HiGHS 1.15.1, un thread, limite per processo di 60 s e 8 GiB di RSS.
 Il verificatore ricostruisce i KKT a `1e-8` sul modello originale.
 Lettura e solve misurano le rispettive chiamate del solver. Il wall include
 anche avvio del processo, confronto dei modelli e verifica della soluzione.
+La riga finale di Primal su `BOYD2` riporta le mediane di tre prove
+e il picco RSS massimo. Le altre righe sono prove singole.
 
 | Data | Istanza | Variabili × vincoli | Solver | Lettura (s) | Solve (s) | Wall (s) | RSS (MiB) | Esito |
 |---|---|---:|---|---:|---:|---:|---:|---|
 | 2026-12-06 | `CONT-201` | 40.397 × 40.198 | Primal `a8e5091` | 35,123 | 14,360 | 49,878 | 335,3 | Ottimo verificato |
 | 2026-12-06 | `CONT-201` | 40.397 × 40.198 | HiGHS | — | — | 60,013 | 797,4 | Limite durante il solve |
-| 2026-12-10 | `CONT-201` | 40.397 × 40.198 | Primal | 0,070 | 14,759 | 15,845 | 337,0 | Ottimo verificato |
+| 2026-12-10 | `CONT-201` | 40.397 × 40.198 | Primal `ab04d90` | 0,070 | 14,759 | 15,845 | 337,0 | Ottimo verificato |
 | 2026-12-10 | `CONT-201` | 40.397 × 40.198 | HiGHS | — | — | 60,010 | 797,3 | Limite durante il solve |
+| 2026-12-10 | `BOYD2` | 93.263 × 186.531 | Primal `ab04d90` | — | — | 60,007 | 342,7 | Modelli allineati, limite durante il solve |
+| 2026-12-10 | `BOYD2` | 93.263 × 186.531 | HiGHS | — | — | 60,009 | 519,6 | Limite durante il solve |
+| 2026-12-10 | `CONT-201` | 40.397 × 40.198 | Primal con coda di priorità | 0,065 | 12,728 | 13,125 | 332,7 | Ottimo verificato |
+| 2026-12-10 | `BOYD2` | 93.263 × 186.531 | Primal con coda di priorità | 0,157 | 24,794 | 25,709 | 423,9 | Ottimo verificato 3/3 |
+| 2026-12-10 | `CVXQP1_L` | 10.000 × 5.000 | Primal con coda di priorità | — | — | 60,029 | 1.908,4 | Limite durante il solve |
 
-Su `CONT-201` entrambe le build Primal restituiscono l'obiettivo
+Su `CONT-201` le tre build Primal restituiscono l'obiettivo
 `0.192483371011835`, gli stessi vettori primali e duali e un massimo
 errore KKT di `1.68e-9`.
 Il lettore indicizza i nomi di righe e colonne e riusa i nomi già
-validati per popolare il task. Il guadagno end-to-end viene dalla lettura.
+validati per popolare il task. La coda di priorità mantiene l'ordine
+per grado e indice evitando le scansioni del grafo a ogni pivot.
+Su `BOYD2` il sistema sparso ha 466.316 vertici. Nelle tre prove Primal
+verifica l'obiettivo `21.25676700386612` con massimo errore KKT
+`3.26e-11`, in 25,48–26,61 s di processo.
 [Comando riproducibile](docs/mittelmann.md#large-qp-pilot)
 
 ## 1. Come si esegue

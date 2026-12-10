@@ -1396,6 +1396,36 @@ int splu_solve(const SpluFact *F, double *rhs) {
     return 0;
 }
 
+static int degree_precedes(const int *degree, int a, int b) {
+    return degree[a] < degree[b] || (degree[a] == degree[b] && a < b);
+}
+
+/* Restore the indexed heap after inserting a vertex, moving the last
+ * vertex to the root, or changing one vertex's estimated degree. */
+static void degree_heap_fix(int *heap, int *pos, const int *degree, int count, int v) {
+    int from = pos[v], slot = from;
+    while (slot > 0) {
+        int parent = (slot - 1) / 2;
+        if (!degree_precedes(degree, v, heap[parent])) break;
+        heap[slot] = heap[parent];
+        pos[heap[slot]] = slot;
+        slot = parent;
+    }
+    if (slot == from) {
+        while (slot < count / 2) {
+            int child = 2 * slot + 1;
+            if (child + 1 < count && degree_precedes(degree, heap[child + 1], heap[child]))
+                child++;
+            if (!degree_precedes(degree, heap[child], v)) break;
+            heap[slot] = heap[child];
+            pos[heap[slot]] = slot;
+            slot = child;
+        }
+    }
+    heap[slot] = v;
+    pos[v] = slot;
+}
+
 /* A pivot's live neighbourhood becomes one clique in the quotient
  * graph. Store that neighbourhood once and keep references in each
  * adjacent column. Degrees are upper bounds from the active cliques.
@@ -1410,6 +1440,8 @@ static int *sym_quotient_order(int n, const int *Ap, const int *Ai)
     int *marked = calloc((size_t)n, sizeof(*marked));
     int *neighbors = malloc((size_t)n*sizeof(*neighbors));
     int *perm = malloc((size_t)n*sizeof(*perm));
+    int *heap = n > 4096 ? malloc(2 * (size_t)n * sizeof(*heap)) : NULL;
+    int *pos = heap ? heap + n : NULL;
     int ok = adj && degree && length && capacity && element_size && marked && neighbors && perm;
     if (!ok) goto done;
     for (int j = 0; j < n && ok; j++) for (int p = Ap[j]; p < Ap[j+1]; p++) {
@@ -1419,10 +1451,25 @@ static int *sym_quotient_order(int n, const int *Ap, const int *Ai)
             amd_add(&adj[j], &length[j], &capacity[j], i)) { ok = 0; break; }
     }
     memcpy(degree, length, (size_t)n*sizeof(*degree));
+    if (heap) for (int j = 0; j < n; j++) {
+        heap[j] = pos[j] = j;
+        degree_heap_fix(heap, pos, degree, j+1, j);
+    }
     for (int step = 0; step < n && ok; step++) {
+        int remaining = n-step-1;
         int v = -1;
-        for (int j = 0; j < n; j++)
-            if (degree[j] >= 0 && (v < 0 || degree[j] < degree[v])) v = j;
+        if (heap) {
+            v = heap[0];
+            if (remaining > 0) {
+                int last = heap[remaining];
+                heap[0] = last;
+                pos[last] = 0;
+                degree_heap_fix(heap, pos, degree, remaining, last);
+            }
+        } else {
+            for (int j = 0; j < n; j++)
+                if (degree[j] >= 0 && (v < 0 || degree[j] < degree[v])) v = j;
+        }
         perm[step] = v;
         degree[v] = -1;
         int stamp = step + 1, count = 0;
@@ -1468,13 +1515,17 @@ static int *sym_quotient_order(int n, const int *Ap, const int *Ai)
             }
             length[u] = keep;
             if (amd_add(&adj[u], &length[u], &capacity[u], -v-1)) { ok = 0; break; }
-            degree[u] = estimate < n-step-2 ? (int)estimate : n-step-2;
+            int next_degree = estimate < remaining-1 ? (int)estimate : remaining-1;
+            if (next_degree != degree[u]) {
+                degree[u] = next_degree;
+                if (heap) degree_heap_fix(heap, pos, degree, remaining, u);
+            }
         }
     }
 done:
     if (adj) for (int j = 0; j < n; j++) free(adj[j]);
     free(adj); free(degree); free(length); free(capacity);
-    free(element_size); free(marked); free(neighbors);
+    free(element_size); free(marked); free(neighbors); free(heap);
     if (!ok) { free(perm); return NULL; }
     return perm;
 }
