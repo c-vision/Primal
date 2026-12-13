@@ -33,13 +33,17 @@ def symmetric(triangle):
     return (triangle + triangle.T - sp.diags(triangle.diagonal())).tocsc()
 
 
-def read_highs(path):
+def read_highs(path, *, fixed_mps=False):
     highs = highspy.Highs()
     highs.silent()
+    if fixed_mps and highs.setOptionValue("mps_parser_type_free", False) != highspy.HighsStatus.kOk:
+        raise ValueError("HiGHS rejected fixed-format MPS reading")
     start = time.perf_counter()
     status = highs.readModel(str(path))
     elapsed = time.perf_counter() - start
-    if status != highspy.HighsStatus.kOk:
+    # Fixed-format QPS can warn about its quadratic section. The caller
+    # compares the entire loaded model with PRIMAL before solving it.
+    if status != highspy.HighsStatus.kOk and not (fixed_mps and status == highspy.HighsStatus.kWarning):
         raise ValueError(f"HiGHS reading original QPS returned {status}")
     model = highs.getModel()
     lp, hess = model.lp_, model.hessian_
@@ -368,12 +372,15 @@ def main():
     arg.add_argument("--library", type=Path)
     arg.add_argument("--limit", type=float)
     arg.add_argument("--tol", type=float, required=True)
+    arg.add_argument("--fixed-mps", action="store_true")
     options = arg.parse_args()
+    if options.fixed_mps and (options.library is None or not options.library.is_file()):
+        arg.error("--fixed-mps requires a PRIMAL library for model comparison")
     result = dict(accepted=False)
     vectors = {}
     print("phase: reference_read", file=sys.stderr, flush=True)
     try:
-        highs, qp, parse_s = read_highs(options.model)
+        highs, qp, parse_s = read_highs(options.model, fixed_mps=options.fixed_mps)
     except ValueError as error:
         result.update(status="read_error", detail=str(error))
     else:
@@ -383,6 +390,13 @@ def main():
                 del highs  # keep only the original sparse data for verification
                 solve_primal(options, qp, result, vectors)
             else:
+                if options.fixed_mps:
+                    print("phase: model_check", file=sys.stderr, flush=True)
+                    start = time.perf_counter()
+                    with PrimalTask(options.library) as native:
+                        native.call("readdata", (C.c_char_p,), os.fsencode(options.model))
+                        verify_model(qp, native.model())
+                    result["model_check_s"] = time.perf_counter() - start
                 solve_highs(options, qp, highs, parse_s, result, vectors)
         except (ValueError, RuntimeError) as error:
             result.update(status="validation_error", detail=str(error))

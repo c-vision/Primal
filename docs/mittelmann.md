@@ -73,6 +73,28 @@ For the repeated `CVXQP1_L` measurement, use `--cases CVXQP1_L` and
 `--solvers primal --runs 3` with the same budgets. Run the HiGHS check
 once with `--solvers highs --runs 1` in a separate output directory.
 
+## Full QP corpus
+
+Use the pinned archives and build described above. Run `--all` with
+`--wall-limit 5 --memory-limit-mib 8192 --tol 1e-8` to identify cases
+that need more time. Keep the two solvers in separate output directories
+with `--solvers primal` and `--solvers highs`. For each solver, rerun
+every `wall_timeout` case in a new directory with `--cases` and
+`--wall-limit 60`. Use the 60 s result for each of those cases.
+
+For `DPKLO1`, use `--cases DPKLO1 --fixed-mps` with the PRIMAL library
+and the same limits. The fixed-format reader preserves the numeric RHS
+names. Both workers check exact agreement between the loaded models
+before solving, including when HiGHS returns a parser warning.
+
+Select cases where both solvers return a verified optimum and their
+objectives agree to `1e-8` relative to the larger magnitude plus one.
+Run those cases with both solvers in the same process supervisor,
+`--runs 3`, a 60 s wall limit and no concurrent benchmark workers.
+The runner alternates solver order and records the duration of the
+solve call. Report a timing win when all six solves pass validation
+and the same solver is faster in all three pairs.
+
 ## What the verifier checks
 
 HiGHS reads the original QPS independently. For PRIMAL the verifier aligns

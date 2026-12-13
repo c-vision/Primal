@@ -55,9 +55,11 @@ $t_{\max}$ (the same sum with the bounds swapped).
   counted, not summed, so a free variable does not spoil the bound of the others and can
   itself receive one). Only the *local* arrays are tightened; the model the user sees
   does not change. For every tightened bound PRIMAL records the row and coefficient that
-  implied it, and if that bound is active at the solution the bound multiplier is moved
-  onto the row (`ymin[i] += z/a_ij`), so the published duals are those of the original
-  model.
+  implied it. At postsolve, PRIMAL moves the multiplier of an active
+  tightened side onto its implying row (`ymin[i] += z/a_ij`).
+  When tightening fixes a variable, both sides are active and the multiplier
+  sign selects the side. Test `T355` checks this on two nonnegative
+  variables fixed at zero by a common upper row.
 
 Both skip equality rows (tightening one "moves the infeasibility from the constraint to
 the bound and the Farkas vector, which lives on the rows, no longer measures") and rows

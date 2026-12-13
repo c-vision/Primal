@@ -273,6 +273,8 @@ features and numerical methods in the [algorithm guide](algorithms/README.md).
 
 ## Benchmarks
 
+[Large QP benchmarks](#large-qp-benchmarks) · [Mittelmann QP corpus](#mittelmann-qp-corpus)
+
 Measured on Apple Silicon (arm64), macOS 27.2.1, with Apple clang 21.0.0 and
 C99 `-O2`, on **2026-11-19**. Times are in seconds. **Bold** marks the lowest
 median in each row. Every cell comes from the same session: the median of 15
@@ -422,6 +424,38 @@ CVXQP1_L report medians of three verified Primal runs.
 | CONT-201 | 40397 x 40198 | 13.13 | 60 s deadline | 1.68e-9 | 0.1924833710 |
 | BOYD2 | 93263 x 186531 | 25.71 | 60 s deadline | 3.26e-11 | 21.2567670039 |
 
+#### Mittelmann QP corpus
+
+The 2026-12-11 campaign and the 2026-12-13 DPKLO1 check cover all
+138 original Maros–Mészáros QPS files.
+Primal verifies **78** optima and HiGHS verifies **30** at `1e-8`.
+The table lists the **20** cases where both solvers passed the original
+KKT checks and Primal was faster in each of three alternating runs.
+[All 138 results and protocol](BENCHMARKS.md#campagna-mittelmann-sui-138-qp)
+
+| instance | vars x cons | Primal median solve (ms) | HiGHS median solve (ms) | Largest Primal KKT error |
+|---|---:|---:|---:|---:|
+| CVXQP1_M | 1000 x 500 | **29.042** | 40.533 | `5.25e-10` |
+| CVXQP1_S | 100 x 50 | **0.47121** | 0.892 | `8.95e-10` |
+| CVXQP2_L | 10000 x 2500 | **14375** | 26738 | `1.79e-10` |
+| CVXQP2_M | 1000 x 250 | **24.189** | 28.107 | `1.63e-10` |
+| CVXQP3_M | 1000 x 750 | **45.286** | 57.457 | `1.53e-10` |
+| CVXQP3_S | 100 x 75 | **0.56729** | 1.0252 | `5.02e-10` |
+| DUAL1 | 85 x 1 | **0.27204** | 1.1444 | `1.49e-14` |
+| DUAL2 | 96 x 1 | **0.61346** | 1.5555 | `1.40e-14` |
+| DUAL3 | 111 x 1 | **1.0662** | 1.7742 | `2.44e-14` |
+| DUAL4 | 75 x 1 | **0.20867** | 1.13 | `9.40e-15` |
+| DUALC1 | 9 x 215 | **0.23487** | 0.66133 | `1.39e-10` |
+| DUALC2 | 7 x 229 | **0.15671** | 0.59696 | `1.62e-09` |
+| DUALC5 | 8 x 278 | **0.091583** | 0.58775 | `4.07e-09` |
+| DUALC8 | 8 x 503 | **0.20471** | 0.96329 | `9.54e-10` |
+| PRIMAL1 | 325 x 85 | **0.32746** | 11.724 | `1.21e-14` |
+| PRIMAL2 | 649 x 96 | **0.67262** | 27.065 | `1.03e-14` |
+| PRIMAL3 | 745 x 111 | **1.2917** | 75.892 | `1.50e-14` |
+| QPCBLEND | 83 x 74 | **1.0353** | 1.5437 | `4.34e-09` |
+| QSCORPIO | 358 x 388 | **0.86692** | 1.95 | `3.30e-09` |
+| STCQP1 | 4097 x 2052 | **28.977** | 25972 | `3.09e-10` |
+
 #### Other public instances
 
 As of 2026-12-05, the table covers **49 verified wins across 49 public
@@ -488,14 +522,6 @@ Primal timings cover `PRIMAL_optimize` on one thread, excluding file
 reading. The benchmark report gives dates, tolerances, protocols and the
 complete results for all 49 public instances, including reference solver
 statuses.
-
-In the original-QPS comparison on 2026-12-10, Primal and HiGHS passed the same
-KKT checks at `1e-8` in all three runs of the medium QP.
-[Mittelmann QP comparison](BENCHMARKS.md#qp-di-grandi-dimensioni)
-
-| instance | set | class | vars x cons | Primal solve median (s) | HiGHS solve median (s) | result |
-|---|---|---|---:|---:|---:|---:|
-| CVXQP1_M | Maros-Meszaros | QP | 1000 x 500 | **0.026893** | 0.036476 | 1087511.567762 |
 
 [Public benchmark report](BENCHMARKS.md#istanze-pubbliche) ·
 [CBLIB `rsyn0805m` comparison](BENCHMARKS.md#verifica-cblib-rsyn0805m-del-2026-12-05) ·

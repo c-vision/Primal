@@ -285,6 +285,33 @@ static int prim_ray_measured(const int *Aptr, const int *Arow, const double *Ava
     return cr < -1e-8 * cabs;
 }
 
+/* For a convex quadratic the objective is strictly decreasing along a
+ * linear recession ray only when its quadratic curvature vanishes.
+ * The ray has unit max norm. Scale the residual by each Hessian row's
+ * absolute sum so a small diagonal elsewhere cannot hide curvature. */
+static int qp_ray_null(const StdForm *sf, const double *v) {
+    if (!sf->Qptr) return 1;
+    int n = sf->n;
+    double *work = calloc(2 * (size_t)n, sizeof(*work));
+    if (!work) return 0;
+    double *qv = work, *scale = work+n;
+    for (int j = 0; j < n; j++) for (int p = sf->Qptr[j]; p < sf->Qptr[j+1]; p++) {
+        int i = sf->Qrow[p];
+        double a = sf->Qval[p];
+        qv[i] += a*v[j];
+        scale[i] += fabs(a);
+        if (i != j) {
+            qv[j] += a*v[i];
+            scale[j] += fabs(a);
+        }
+    }
+    int ok = 1;
+    for (int j = 0; j < n; j++)
+        if (!isfinite(scale[j]) || !(fabs(qv[j]) <= 1e-10*scale[j])) { ok = 0; break; }
+    free(work);
+    return ok;
+}
+
 /* The witness the simplex wrote, if it wrote one; otherwise the iterate the
  * solver stopped on, which the measurement below reads as a candidate. */
 const double *ray_candidate(const double *own, const double *iter, int n) {
@@ -684,7 +711,8 @@ int ray_publish(PRIMALtask_t t, const StdForm *sf,
              yray && dual_ray_measured(sf->Aptr, sf->Arow, sf->Aval, sf->b, sf->m, sf->n, yray) &&
              ray_representable(sf, yray);
     int px = (status != STD_OPT && status != STD_MEMORY) &&
-             xray && prim_ray_measured(sf->Aptr, sf->Arow, sf->Aval, sf->c, sf->m, sf->n, xray);
+             xray && prim_ray_measured(sf->Aptr, sf->Arow, sf->Aval, sf->c, sf->m, sf->n, xray) &&
+             qp_ray_null(sf, xray);
     if (!claim_inf && !claim_unb && !dy && !px) return status;
     if (dy) {
         double *ymin = (double *)calloc((size_t)(sf->ncon > 0 ? sf->ncon : 1), sizeof(double));
@@ -714,6 +742,7 @@ int ray_publish(PRIMALtask_t t, const StdForm *sf,
     }
     if (dy) return STD_INFEASIBLE;
     if (px) return STD_UNBOUNDED;
+    if (claim_unb && sf->Qptr) return STD_STALLED;
     /* the engine's own claim stands (a positive phase-1 optimum and a ratio
      * test with no leaving row are proofs about the system that was solved);
      * what the measurement decides is only whether a vector goes with it */

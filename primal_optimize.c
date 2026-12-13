@@ -466,25 +466,24 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
         zmin[j] = -(s * t->c[j] + qv + av);
     }
-    /* dual postsolve of the bound tightening: if a tightened bound is ACTIVE,
-     * the bound multiplier goes to the row that implied it. `zmin` is
-     * recomputed from `ymin`, so the KKT of the original model holds. */
+    /* Transfer the price of an active tightened side to its implying row.
+     * The price sign selects the side when both bounds are active. */
     {
         int changed = 0;
         for (int j = 0; j < nvar; j++) {
-            int i = -1; double aij = 0.0;
-            if (bt_uprow[j] >= 0 && t->x[j] >= bt_ux[j] - 1e-7 * (1.0 + fabs(bt_ux[j]))) {
-                i = bt_uprow[j]; aij = bt_upcoef[j];
-            } else if (bt_lorow[j] >= 0 && t->x[j] <= bt_lx[j] + 1e-7 * (1.0 + fabs(bt_lx[j]))) {
-                i = bt_lorow[j]; aij = bt_locoef[j];
-            }
-            if (i >= 0 && aij != 0.0) {
-                double qv = Qxv ? s * Qxv[j] : 0.0;
-                double av = 0.0;
-                const Col *c = &t->cols[j];
-                for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
-                double zm = -(s * t->c[j] + qv + av);
-                ymin[i] += zm / aij;
+            int upper = bt_uprow[j] >= 0 && t->x[j] >= bt_ux[j] - 1e-7 * (1.0 + fabs(bt_ux[j]));
+            int lower = bt_lorow[j] >= 0 && t->x[j] <= bt_lx[j] + 1e-7 * (1.0 + fabs(bt_lx[j]));
+            if (!upper && !lower) continue;
+            double qv = Qxv ? s * Qxv[j] : 0.0;
+            double av = 0.0;
+            const Col *c = &t->cols[j];
+            for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
+            double zm = -(s * t->c[j] + qv + av);
+            if (upper && zm > 0.0 && bt_upcoef[j] != 0.0) {
+                ymin[bt_uprow[j]] += zm / bt_upcoef[j];
+                changed = 1;
+            } else if (lower && zm < 0.0 && bt_locoef[j] != 0.0) {
+                ymin[bt_lorow[j]] += zm / bt_locoef[j];
                 changed = 1;
             }
         }

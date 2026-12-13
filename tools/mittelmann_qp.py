@@ -122,13 +122,16 @@ def resident_memory_reader():
     raise ValueError("The RSS limit requires macOS libproc or Linux procfs")
 
 
-def run_worker(solver, model, base, *, library, tol, limit, wall_limit, memory_limit_mib=None):
+def run_worker(solver, model, base, *, library, tol, limit, wall_limit,
+               memory_limit_mib=None, fixed_mps=False):
     cmd = [sys.executable, str(WORKER.resolve()), solver, str(model),
            str(base.with_suffix(".npz")), "--tol", str(tol)]
     if limit is not None:
         cmd.extend(("--limit", str(limit)))
     if library is not None:
         cmd.extend(("--library", str(library)))
+    if fixed_mps:
+        cmd.append("--fixed-mps")
     # Bench tuning and debugging flags can change native routing or tolerances.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GMB_")}
     env.update(THREAD_ENV)
@@ -212,7 +215,7 @@ def metadata(options):
         manifest_sha256=digest(MANIFEST), worker_sha256=digest(WORKER),
         runner_sha256=digest(Path(__file__)),
         limit=options.limit, wall_limit=options.wall_limit, memory_limit_mib=options.memory_limit_mib,
-        tolerance=options.tol, threads=1, runs=options.runs,
+        tolerance=options.tol, threads=1, runs=options.runs, fixed_mps=options.fixed_mps,
     )
 
 
@@ -250,6 +253,8 @@ def main():
     parser.add_argument("--wall-limit", type=float, default=15, help="Process deadline in seconds")
     parser.add_argument("--memory-limit-mib", type=int, help="Stop workers above this resident memory budget")
     parser.add_argument("--tol", type=float, default=1e-8)
+    parser.add_argument("--fixed-mps", action="store_true",
+                        help="Use fixed-format MPS reading and cross-check both loaded models")
     parser.add_argument("--runs", type=int, default=1)
     opt = parser.parse_args()
     limits = (opt.tol, opt.wall_limit) if opt.limit is None else (opt.tol, opt.wall_limit, opt.limit)
@@ -262,7 +267,7 @@ def main():
             resident_memory_reader()(os.getpid())
         except (OSError, ValueError) as error:
             parser.error(str(error))
-    if "primal" in opt.solvers and (opt.library is None or not opt.library.is_file()):
+    if ("primal" in opt.solvers or opt.fixed_mps) and (opt.library is None or not opt.library.is_file()):
         parser.error("Supply --library with the built PRIMAL shared library")
     if opt.library:
         opt.library = opt.library.resolve(strict=True)
@@ -294,7 +299,7 @@ def main():
                     continue
                 result = run_worker(solver, model.resolve(), base.resolve(), library=opt.library,
                                     tol=opt.tol, limit=opt.limit, wall_limit=opt.wall_limit,
-                                    memory_limit_mib=opt.memory_limit_mib)
+                                    memory_limit_mib=opt.memory_limit_mib, fixed_mps=opt.fixed_mps)
                 result.update(dataset=manifest["dataset"], instance=case["name"], sha256=checksum,
                               run=run+1, solver=solver, bpmpd_objective=case["bpmpd_objective"])
                 if "objective" in result:

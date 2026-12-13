@@ -79,6 +79,15 @@ measurement. When presolve removed singleton rows or columns the candidate is li
 ("a positive phase-1 optimum and a ratio test with no leaving row are proofs about the system that was solved"): what the measurement
 decides is whether a vector goes with it.
 
+For a convex QP, the candidate direction must also satisfy $Q\rho=0$.
+Along a feasible ray $x+\lambda\rho$, the coefficient of $\lambda^2$ in
+the objective is $\rho^\top Q\rho/2$. When that coefficient is positive,
+the objective eventually increases. Since $Q$ is positive semidefinite,
+zero curvature is equivalent to $Q\rho=0$. PRIMAL checks this product
+row by row, using each Hessian row's absolute sum as its scale.
+Test `T354` covers both a curved candidate and a valid direction in
+the kernel of $Q$.
+
 ## Worked examples, measured
 
 **Infeasible LP.** $x=2,\ x+y=5,\ y+z=1,\ x,y,z\ge0$. Then $y=3$ and $z=-2$: infeasible. By substitution,

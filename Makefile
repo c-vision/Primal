@@ -35,6 +35,7 @@ PRIMAL_OBJS = primal_core.o primal_put.o primal_qcon.o primal_vartype.o \
           primal_misc.o primal_info.o
 OBJS    = $(addprefix $(OUT)/,linalg.o stdform.o simplex.o ipm.o socp.o conic_matrix.o sdp.o sdp_corrected.o \
           expcone.o expcone_corrector.o mpsio.o cbf.o scaling.o presolve.o $(PRIMAL_OBJS))
+LIBSRCS = $(OBJS:$(OUT)/%.o=%.c)
 LIB_A   = $(OUT)/libprimal.a
 
 all: $(OUT)/example_lp $(OUT)/run_tests $(OUT)/primal
@@ -185,13 +186,6 @@ BOOK_SAMPLES = intlo_simplex intlo_bigm intlo_transport hdb_kkt \
           pca_alloc oa_feed npo_lad npo_minimax pca_cashflow \
           boyd_corr_sdp lmco_lovasz
 SAMPLES = $(MOSEK_SAMPLES) $(COMPLEX_SAMPLES) $(FINANCE_SAMPLES) $(BOOK_SAMPLES)
-LIBSRCS = linalg.c stdform.c simplex.c ipm.c socp.c conic_matrix.c sdp.c sdp_corrected.c expcone.c expcone_corrector.c mpsio.c cbf.c scaling.c presolve.c \
-          primal_core.c primal_put.c primal_qcon.c primal_vartype.c primal_get.c primal_names.c \
-          primal_meta.c primal_solution.c primal_afe.c primal_djc.c primal_bar.c primal_sdptask.c primal_gp.c primal_exp_hinge.c primal_power_reduce.c \
-          primal_mip.c primal_mip_opt.c primal_mip_cover.c primal_mip_minimax.c primal_mip_plan.c primal_mip_batch.c primal_mip_exp_enum.c primal_mip_gate.c primal_mip_logdet.c primal_mip_partition.c primal_mip_portfolio.c primal_mip_psd_select.c \
-          primal_conicopt.c primal_quad.c primal_solio.c primal_std.c \
-          primal_verdict.c primal_optimize.c primal_misc.c primal_info.c
-
 samples: $(LIB_A) $(MOSEK_SAMPLES:%=$(OUT)/examples/c/%) $(COMPLEX_SAMPLES:%=$(OUT)/examples/c/%) $(FINANCE_SAMPLES:%=$(OUT)/examples/c/%) $(BOOK_SAMPLES:%=$(OUT)/examples/c/%)
 
 # Archive the library once and link each sample against it. Compiling $(LIBSRCS)

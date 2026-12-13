@@ -7072,6 +7072,30 @@ static void test_t112(void) {
             remove(path);
         }
     }
+
+    {
+        cur_name = "T112 I unnamed MPS bounds and ranges without RHS";
+        const char *path = "/tmp/mc_t112i.mps";
+        t112_write(path,
+            "NAME records\nROWS\n N cost\n G 1\n L cap\n"
+            "COLUMNS\n X cost 1 1 1\n Y cap 1\n"
+            "RHS\n 1 1 2\nRANGES\n R cap 3\n"
+            "BOUNDS\n LO X 0.1\n UP BND X 8\n FR Y\nENDATA\n");
+        P p; pbegin(&p);
+        check_rc(PRIMAL_readdata(p.task, path), PRIMAL_RES_OK, "I read");
+        PRIMALboundkeye key;
+        double lo = 0.0, up = 0.0;
+        check_rc(PRIMAL_getvarbound(p.task, 0, &key, &lo, &up), PRIMAL_RES_OK, "I X bound");
+        check(key == PRIMAL_BK_RA && lo == 0.1 && up == 8.0, "I unnamed lower and named upper");
+        check_rc(PRIMAL_getvarbound(p.task, 1, &key, &lo, &up), PRIMAL_RES_OK, "I Y bound");
+        check(key == PRIMAL_BK_FR, "I unnamed free bound");
+        check_rc(PRIMAL_getconbound(p.task, 1, &key, &lo, &up), PRIMAL_RES_OK, "I row 1 bound");
+        check(key == PRIMAL_BK_LO && lo == 2.0, "I numeric set name skipped");
+        check_rc(PRIMAL_getconbound(p.task, 2, &key, &lo, &up), PRIMAL_RES_OK, "I cap range");
+        check(key == PRIMAL_BK_RA && lo == -3.0 && up == 0.0, "I range uses default RHS zero");
+        pend(&p);
+        remove(path);
+    }
 }
 
 /* ---------------- T113: the solution-violation family ----------------
@@ -24227,8 +24251,64 @@ static void test_t353(void) {
     t342_sparse_qp(640, 1, 1e5);
 }
 
+static void test_t354(void) {
+    for (int flat = 0; flat <= 1; flat++) {
+        cur_name = flat ? "T354 QP recession direction in Hessian kernel"
+                        : "T354 QP iterate with curvature is not a ray";
+        P p; pbegin(&p);
+        PRIMALtask_t t = p.task;
+        PRIMAL_appendvars(t, 2);
+        for (int j = 0; j < 2; j++) PRIMAL_putvarbound(t, j, PRIMAL_BK_LO, 0.0, 0.0);
+        PRIMAL_putcj(t, 0, -2.0);
+        PRIMAL_putqobjij(t, flat, flat, 1.0);
+        if (flat) {
+            PRIMAL_appendcons(t, 1);
+            PRIMAL_putaij(t, 0, 1, 1.0);
+            PRIMAL_putconbound(t, 0, PRIMAL_BK_FX, 0.0, 0.0);
+        }
+        PRIMAL_putintparam(t, PRIMAL_IPAR_INTPNT_MAX_ITERATIONS, flat ? 3 : 1);
+        check_rc(PRIMAL_optimize(t), flat ? PRIMAL_RES_ERR_UNBOUNDED : PRIMAL_RES_TRM_MAX_ITER,
+                 "QP termination verdict");
+        double ray[2] = {0.0, 0.0};
+        check_rc(PRIMAL_getprimalray(t, ray), flat ? PRIMAL_RES_OK : PRIMAL_RES_ERR_ARG,
+                 "QP recession certificate");
+        if (flat) check(ray[0] > 0.0 && fabs(ray[1]) <= 1e-10, "Q times ray is zero");
+        pend(&p);
+    }
+}
+
+static void test_t355(void) {
+    cur_name = "T355 QP bound tightening transfers only the active price";
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t, 2);
+    PRIMAL_appendcons(t, 1);
+    for (int j = 0; j < 2; j++) {
+        PRIMAL_putvarbound(t, j, PRIMAL_BK_LO, 0.0, 0.0);
+        PRIMAL_putaij(t, 0, j, 1.0);
+        PRIMAL_putqobjij(t, j, j, 1.0);
+    }
+    PRIMAL_putcj(t, 0, -1.0);
+    PRIMAL_putcj(t, 1, 1.0);
+    PRIMAL_putconbound(t, 0, PRIMAL_BK_UP, 0.0, 0.0);
+    PRIMAL_putintparam(t, PRIMAL_IPAR_OPTIMIZER, PRIMAL_OPTIMIZER_INTPNT);
+    check_rc(PRIMAL_optimize(t), PRIMAL_RES_OK, "solve");
+    double x[2] = {NAN, NAN}, y = NAN, slx[2] = {NAN, NAN}, sux[2] = {NAN, NAN};
+    check_rc(PRIMAL_getxx(t, PRIMAL_SOL_ITR, x), PRIMAL_RES_OK, "primal variables");
+    check_rc(PRIMAL_gety(t, PRIMAL_SOL_ITR, &y), PRIMAL_RES_OK, "row price");
+    check_rc(PRIMAL_getslx(t, PRIMAL_SOL_ITR, slx), PRIMAL_RES_OK, "lower prices");
+    check_rc(PRIMAL_getsux(t, PRIMAL_SOL_ITR, sux), PRIMAL_RES_OK, "upper prices");
+    check(fabs(x[0])+fabs(x[1]) <= 1e-8, "primal optimum");
+    check(y >= 0.0 && fabs(sux[0])+fabs(sux[1]) <= 1e-8, "prices respect original sides");
+    check(fabs(-1.0+x[0]+y+slx[0]) <= 1e-8 &&
+          fabs(1.0+x[1]+y+slx[1]) <= 1e-8, "original stationarity");
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t355();
+    test_t354();
     test_t353();
     test_t352();
     test_t351();

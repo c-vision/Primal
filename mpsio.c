@@ -793,7 +793,6 @@ static PRIMALrescodee mps_read(PRIMALtask_t t, const Toks *T) {
 
     IArr *csub = NULL;
     DArr *cval = NULL;
-    char *rhs_set = NULL;           /* rows that got an explicit RHS entry */
     double *cj = NULL, *bl = NULL, *bu = NULL, *rlo = NULL, *rup = NULL;
     PRIMALvariabletypee *vt = NULL;
     int *qi = NULL, *qj = NULL;
@@ -879,10 +878,13 @@ static PRIMALrescodee mps_read(PRIMALtask_t t, const Toks *T) {
     if (!csub || !cval || !cj || !bl || !bu || !vt || !rlo || !rup || !qi || !qj || !qv) {
         rc = PRIMAL_RES_ERR_ALLOC; goto fail;
     }
-    rhs_set = (char *)calloc((size_t)(rows.n > 0 ? rows.n : 1), 1);
-    if (!rhs_set) { rc = PRIMAL_RES_ERR_ALLOC; goto fail; }
     for (int j = 0; j < nvar; j++) { bl[j] = 0.0; bu[j] = INF; }
-    for (int r = 0; r < rows.n; r++) { rlo[r] = -INF; rup[r] = INF; }
+    /* A RANGES record can reference a row omitted from RHS. Its finite
+     * side has the MPS default of zero before the range is applied. */
+    for (int r = 0; r < rows.n; r++) {
+        rlo[r] = rty[r] == 'G' || rty[r] == 'E' ? 0.0 : -INF;
+        rup[r] = rty[r] == 'L' || rty[r] == 'E' ? 0.0 : INF;
+    }
 
     /* ---- pass 3: data sections ---- */
     PRIMALobjsensee sense = PRIMAL_OPTIMIZE_MINIMIZE;
@@ -948,45 +950,33 @@ static PRIMALrescodee mps_read(PRIMALtask_t t, const Toks *T) {
             }
             continue;
         }
-        if (teq(sec, "RHS")) {
+        if (teq(sec, "RHS") || teq(sec, "RANGES")) {
+            int range = teq(sec, "RANGES");
             i++;
-            while (i < T->n && !is_mps_section(T->tok[i])) {
-                /* entry = (row, value); a leading bound-set name is skipped */
-                if (names_get(&rows, T->tok[i], 0) < 0 ||
-                    i + 1 >= T->n || !parse_num(T->tok[i + 1], &(double){0.0})) {
-                    i++;   /* set name or junk */
-                    continue;
-                }
-                int r = names_get(&rows, T->tok[i], 0);
-                double v = 0.0;
-                parse_num(T->tok[i + 1], &v);
-                i += 2;
-                if (r == objrow) { cfix = -v; continue; }
-                if (rty[r] == 'N') continue;
-                rhs_set[r] = 1;
-                if (rty[r] == 'L') rup[r] = v;
-                else if (rty[r] == 'G') rlo[r] = v;
-                else { rlo[r] = v; rup[r] = v; }
-            }
-            continue;
-        }
-        if (teq(sec, "RANGES")) {
-            i++;
-            while (i < T->n && !is_mps_section(T->tok[i])) {
-                if (names_get(&rows, T->tok[i], 0) < 0 ||
-                    i + 1 >= T->n || !parse_num(T->tok[i + 1], &(double){0.0})) {
-                    i++;
-                    continue;
-                }
-                int r = names_get(&rows, T->tok[i], 0);
-                double v = 0.0;
-                parse_num(T->tok[i + 1], &v);
-                i += 2;
-                if (rty[r] == 'L') rlo[r] = rup[r] - fabs(v);
-                else if (rty[r] == 'G') rup[r] = rlo[r] + fabs(v);
-                else {
-                    if (v > 0) rup[r] = rlo[r] + v;
-                    else if (v < 0) rlo[r] = rlo[r] + v;
+            while (i < T->n) {
+                int end = i+1;
+                while (end < T->n && T->line[end] == T->line[i]) end++;
+                if (is_mps_section(T->tok[i]) &&
+                    (end == i+1 || (!teq(T->tok[i], "RHS") && !teq(T->tok[i], "RANGES"))))
+                    break;
+                /* The optional set name makes the record length odd, even
+                 * when the set and a row have the same numeric name. */
+                i += (end-i) % 2;
+                for (; i < end; i += 2) {
+                    int r = names_get(&rows, T->tok[i], 0);
+                    double v = 0.0;
+                    if (r < 0 || !parse_num(T->tok[i+1], &v)) continue;
+                    if (range) {
+                        if (rty[r] == 'L') rlo[r] = rup[r] - fabs(v);
+                        else if (rty[r] == 'G') rup[r] = rlo[r] + fabs(v);
+                        else if (rty[r] == 'E') {
+                            if (v > 0) rup[r] = rlo[r] + v;
+                            else if (v < 0) rlo[r] += v;
+                        }
+                    } else if (r == objrow) cfix = -v;
+                    else if (rty[r] == 'L') rup[r] = v;
+                    else if (rty[r] == 'G') rlo[r] = v;
+                    else if (rty[r] == 'E') rlo[r] = rup[r] = v;
                 }
             }
             continue;
@@ -994,9 +984,16 @@ static PRIMALrescodee mps_read(PRIMALtask_t t, const Toks *T) {
         if (teq(sec, "BOUNDS")) {
             i++;
             while (i < T->n && !is_mps_section(T->tok[i])) {
+                int line = T->line[i];
                 const char *ty = T->tok[i++];
-                if (i >= T->n) { rc = PRIMAL_RES_ERR_FILE; goto fail; }
-                i++;                                   /* bound-set name */
+                int required = teq(ty, "LO") || teq(ty, "UP") || teq(ty, "FX") ? 2 : 1;
+                /* An empty bound-set name leaves just the column and the
+                 * required value on this record. Count fields on the line
+                 * so numeric column or bound-set names remain unambiguous. */
+                int after = i + required;
+                int unnamed = after <= T->n && T->line[after-1] == line &&
+                    (after == T->n || T->line[after] != line);
+                if (!unnamed) i++;                     /* bound-set name */
                 if (i >= T->n) { rc = PRIMAL_RES_ERR_FILE; goto fail; }
                 int c = names_get(&cols, T->tok[i++], 0);
                 if (c < 0) { rc = PRIMAL_RES_ERR_FILE; goto fail; }
@@ -1156,15 +1153,6 @@ static PRIMALrescodee mps_read(PRIMALtask_t t, const Toks *T) {
         rc = PRIMAL_putvartype(t, j, vt[j]);
         if (rc) break;
     }
-    /* MPS default: a row with no RHS entry has RHS 0. The RHS section lists
-     * only the nonzero ones, so an E/L/G row it omits must still get its bound
-     * (an E row with no RHS is "= 0", not free). */
-    for (int r = 0; r < rows.n; r++) {
-        if (r == objrow || rty[r] == 'N' || rhs_set[r]) continue;
-        if (rty[r] == 'L') rup[r] = 0.0;
-        else if (rty[r] == 'G') rlo[r] = 0.0;
-        else { rlo[r] = 0.0; rup[r] = 0.0; }
-    }
     for (int r = 0; r < rows.n && !rc; r++) {
         if (r == objrow || rty[r] == 'N') continue;
         PRIMALboundkeye b;
@@ -1212,7 +1200,7 @@ fail:
         if (csub) free(csub[j].a);
         if (cval) free(cval[j].a);
     }
-    free(csub); free(cval); free(cj); free(rhs_set);
+    free(csub); free(cval); free(cj);
     free(bl); free(bu); free(vt); free(rlo); free(rup);
     for (int c = 0; c < cone_acc_n; c++) free(ca_mem[c]);
     free(ca_type); free(ca_nmem); free(ca_par); free(ca_mem);
