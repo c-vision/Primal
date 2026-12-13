@@ -414,8 +414,8 @@ repeats under the 60 s budget.
 
 On the original large QPS instances, both solvers use one thread,
 tolerance `1e-8`, a 60 s process deadline, and an 8 GiB RSS budget.
-Wall time includes loading and solution verification. BOYD2 and
-CVXQP1_L report medians of three verified Primal runs.
+Wall time includes loading and solution verification. BOYD2, CVXQP1_L,
+CONT-300 and EXDATA report medians of three verified Primal runs.
 [Large QP results](BENCHMARKS.md#qp-di-grandi-dimensioni)
 
 | instance | vars x cons | Primal wall (s) | HiGHS | Largest Primal KKT error | Verified objective |
@@ -423,24 +423,26 @@ CVXQP1_L report medians of three verified Primal runs.
 | CVXQP1_L | 10000 x 5000 | 20.91 | 60 s deadline | 3.54e-10 | 108704799.953147 |
 | CONT-201 | 40397 x 40198 | 13.13 | 60 s deadline | 1.68e-9 | 0.1924833710 |
 | BOYD2 | 93263 x 186531 | 25.71 | 60 s deadline | 3.26e-11 | 21.2567670039 |
+| CONT-300 | 90597 x 90298 | 59.30 | 60 s deadline | 2.33e-9 | 0.1915122927 |
+| EXDATA | 3000 x 3001 | 1.80 | KKT outside tolerance | 2.03e-13 | -141.8434321893 |
 
 #### Mittelmann QP corpus
 
-The 2026-12-11 campaign and the 2026-12-13 DPKLO1 check cover all
-138 original Maros–Mészáros QPS files.
-Primal verifies **78** optima and HiGHS verifies **30** at `1e-8`.
-The table lists the **20** cases where both solvers passed the original
+The 2026-12-11 campaign and 2026-12-13 follow-up cover all 138 original
+Maros–Mészáros QPS files. Primal verifies **89** optima and HiGHS verifies
+**30** at `1e-8`. The table lists the **24** cases where both solvers passed the original
 KKT checks and Primal was faster in each of three alternating runs.
 [All 138 results and protocol](BENCHMARKS.md#campagna-mittelmann-sui-138-qp)
 
 | instance | vars x cons | Primal median solve (ms) | HiGHS median solve (ms) | Largest Primal KKT error |
 |---|---:|---:|---:|---:|
 | CVXQP1_M | 1000 x 500 | **29.042** | 40.533 | `5.25e-10` |
-| CVXQP1_S | 100 x 50 | **0.47121** | 0.892 | `8.95e-10` |
+| CVXQP1_S | 100 x 50 | **0.47325** | 0.93333 | `6.71e-12` |
 | CVXQP2_L | 10000 x 2500 | **14375** | 26738 | `1.79e-10` |
 | CVXQP2_M | 1000 x 250 | **24.189** | 28.107 | `1.63e-10` |
+| CVXQP2_S | 100 x 25 | **0.40942** | 0.75783 | `3.98e-10` |
 | CVXQP3_M | 1000 x 750 | **45.286** | 57.457 | `1.53e-10` |
-| CVXQP3_S | 100 x 75 | **0.56729** | 1.0252 | `5.02e-10` |
+| CVXQP3_S | 100 x 75 | **0.67888** | 1.03579 | `6.65e-13` |
 | DUAL1 | 85 x 1 | **0.27204** | 1.1444 | `1.49e-14` |
 | DUAL2 | 96 x 1 | **0.61346** | 1.5555 | `1.40e-14` |
 | DUAL3 | 111 x 1 | **1.0662** | 1.7742 | `2.44e-14` |
@@ -454,6 +456,9 @@ KKT checks and Primal was faster in each of three alternating runs.
 | PRIMAL3 | 745 x 111 | **1.2917** | 75.892 | `1.50e-14` |
 | QPCBLEND | 83 x 74 | **1.0353** | 1.5437 | `4.34e-09` |
 | QSCORPIO | 358 x 388 | **0.86692** | 1.95 | `3.30e-09` |
+| QSHIP04L | 2118 x 402 | **27.767** | 35.980 | `1.34e-11` |
+| QSHIP08S | 2387 x 778 | **25.375** | 49.065 | `1.31e-10` |
+| QSHIP12S | 2763 x 1151 | **25.804** | 62.368 | `3.75e-12` |
 | STCQP1 | 4097 x 2052 | **28.977** | 25972 | `3.09e-10` |
 
 #### Other public instances

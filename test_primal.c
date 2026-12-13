@@ -24305,8 +24305,63 @@ static void test_t355(void) {
     pend(&p);
 }
 
+static void t356_capture_split(void *handle, const char *message) {
+    if (strstr(message, "absolute-value QP splitting")) *(int *)handle = 1;
+}
+
+static void test_t356(void) {
+    cur_name = "T356 absolute-value QP recovers original epigraph prices";
+    enum { N = 16, EQ = 2*N };
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t, 2*N);
+    PRIMAL_appendcons(t, 2*N+2);
+    PRIMAL_putconbound(t, EQ, PRIMAL_BK_FX, 0.0, 0.0);
+    PRIMAL_putconbound(t, EQ+1, PRIMAL_BK_FR, 0.0, 0.0);
+    PRIMAL_putdouparam(t, PRIMAL_DPAR_OPTIMIZER_MAX_TIME, 10.0);
+    for (int j = 0; j < N; j++) {
+        int x = 2*j, u = x+1;
+        PRIMAL_putvarbound(t, x, PRIMAL_BK_RA, -4.0, 2.0);
+        PRIMAL_putvarbound(t, u, PRIMAL_BK_LO, 0.0, 0.0);
+        PRIMAL_putcj(t, u, 0.5);
+        PRIMAL_putaij(t, EQ, x, 1.0);
+        PRIMAL_putconbound(t, j, PRIMAL_BK_LO, 0.0, 0.0);
+        PRIMAL_putconbound(t, N+j, PRIMAL_BK_LO, 0.0, 0.0);
+        PRIMAL_putaij(t, j, x, -2.0);
+        PRIMAL_putaij(t, j, u, 1.0);
+        PRIMAL_putaij(t, N+j, x, 4.0);
+        PRIMAL_putaij(t, N+j, u, 2.0);
+        for (int k = 0; k <= j; k++) PRIMAL_putqobjij(t, x, 2*k, (j == k) + 0.125);
+    }
+    PRIMAL_putcj(t, 0, -4.25);
+    PRIMAL_putcj(t, 2, 2.75);
+    int route = 0;
+    PRIMAL_linkfunctotaskstream(t, PRIMAL_STREAM_LOG, &route, t356_capture_split);
+    check_rc(PRIMAL_optimize(t), PRIMAL_RES_OK, "solve");
+    check(route, "used epigraph reduction with a finite time budget");
+    double xx[2*N] = {0.0}, y[2*N+2] = {0.0}, sux[2*N] = {0.0};
+    double pobj = NAN, dobj = NAN;
+    check_rc(PRIMAL_getxx(t, PRIMAL_SOL_ITR, xx), PRIMAL_RES_OK, "original variables");
+    check_rc(PRIMAL_gety(t, PRIMAL_SOL_ITR, y), PRIMAL_RES_OK, "original row prices");
+    check_rc(PRIMAL_getsux(t, PRIMAL_SOL_ITR, sux), PRIMAL_RES_OK, "original upper prices");
+    check_rc(PRIMAL_getprimalobj(t, PRIMAL_SOL_ITR, &pobj), PRIMAL_RES_OK, "primal objective");
+    check_rc(PRIMAL_getdualobj(t, PRIMAL_SOL_ITR, &dobj), PRIMAL_RES_OK, "dual objective");
+    check(fabs(pobj+6.0) <= 1e-8 && fabs(dobj+6.0) <= 1e-8, "known objectives");
+    check(fabs(xx[0]-2.0)+fabs(xx[1]-4.0)+fabs(xx[2]+2.0)+fabs(xx[3]-4.0) <= 1e-8,
+          "known signed and absolute coordinates");
+    check(fabs(y[0]+0.5)+fabs(y[N+1]+0.25)+fabs(y[EQ]-0.25)+fabs(sux[0]-1.0) <= 1e-8,
+          "constraint and active upper prices");
+    for (int j = 2; j < N; j++) {
+        check(xx[2*j] == 0.0 && xx[2*j+1] == 0.0, "zero pair");
+        check(y[j] <= 0.0 && y[N+j] <= 0.0 && fabs(0.5+y[j]+2.0*y[N+j]) <= 1e-8 &&
+              fabs(y[EQ]-2.0*y[j]+4.0*y[N+j]) <= 1e-8, "zero pair stationarity");
+    }
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t356();
     test_t355();
     test_t354();
     test_t353();

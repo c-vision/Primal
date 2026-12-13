@@ -161,6 +161,8 @@ massimo. Le altre righe sono prove singole.
 | 2026-12-10 | `CVXQP1_L` | 10.000 × 5.000 | Primal `eb0425a` | — | — | 60,029 | 1.908,4 | Limite durante il solve |
 | 2026-12-10 | `CVXQP1_L` | 10.000 × 5.000 | Primal con shift duale scalato | 0,019 | 20,626 | 20,905 | 1.910,3 | Ottimo verificato 3/3 |
 | 2026-12-10 | `CVXQP1_L` | 10.000 × 5.000 | HiGHS | — | — | 60,004 | 124,5 | Limite durante il solve |
+| 2026-12-13 | `CONT-300` | 90.597 × 90.298 | Primal | 0,195 | 58,313 | 59,302 | 718,1 | Ottimo verificato 3/3 |
+| 2026-12-13 | `EXDATA` | 3.000 × 3.001 | Primal | 0,182 | 0,836 | 1,796 | 357,2 | Ottimo verificato 3/3 |
 
 Su `CONT-201` le tre build Primal restituiscono l'obiettivo
 `0.192483371011835`, gli stessi vettori primali e duali e un massimo
@@ -191,6 +193,16 @@ La build aggiornata conferma un ottimo verificato anche nei due
 controlli singoli su `CONT-201` (12,57 s complessivi, massimo KKT
 `1.68e-9`) e `BOYD2` (24,83 s, massimo KKT `4.57e-11`).
 
+Su `CONT-300`, il secondo tentativo di fattorizzazione sparsa usa una
+perturbazione diagonale nelle coordinate equilibrate. Il postsolve azzera
+prezzi di bound inattivi entro la tolleranza duale quando questo ripristina
+il gap richiesto. Il massimo errore KKT è `2.33e-9`. Su `EXDATA`,
+l'eliminazione delle variabili epigrafiche riduce il QP a 1.500 coordinate
+con penalità in valore assoluto. Il massimo errore KKT è `2.03e-13`.
+HiGHS raggiunge 60 s su `CONT-300` e ottiene un errore KKT di `2.41e-5`
+su `EXDATA` nella campagna del corpus.
+[Derivazione del percorso epigrafico](algorithms/quadratic_programming.md#quadratic-objectives-with-absolute-value-penalties)
+
 ## Campagna Mittelmann sui 138 QP
 
 Campagna del **2026-12-11** sui 138 QPS originali Maros–Mészáros,
@@ -207,17 +219,17 @@ Un tempo preceduto da ≈ viene da una sola prova di copertura.
 
 | Esito | Primal | HiGHS |
 |---|---:|---:|
-| Ottimo verificato | 78 | 30 |
-| KKT fuori tolleranza | 17 | 72 |
-| Limite iterazioni | 36 | 0 |
-| Limite 60 s | 1 | 14 |
+| Ottimo verificato | 89 | 30 |
+| KKT fuori tolleranza | 14 | 72 |
+| Limite iterazioni | 30 | 0 |
+| Limite 60 s | 0 | 14 |
 | Lettura | 4 | 4 |
 | Modello diverso | 1 | 1 |
-| Limite RSS | 1 | 0 |
+| Limite RSS | 0 | 0 |
 | Errore solver | 0 | 17 |
 
-Entrambi i solver completano tre misure verificate per **23** istanze.
-Primal è più rapido in tutti e tre i giri su **20** di queste.
+Entrambi i solver completano tre misure verificate per **28** istanze.
+Primal è più rapido in tutti e tre i giri su **24** di queste.
 Un ottimo nativo respinto dal verificatore appare come «KKT fuori tolleranza».
 «Lettura» comprende i modelli che il lettore di riferimento ha respinto.
 «Modello diverso» segnala una differenza nei dati caricati dai due lettori.
@@ -225,6 +237,13 @@ La verifica del **2026-12-13** su `DPKLO1` usa il lettore HiGHS in
 formato fisso, con accordo esatto dei modelli caricati.
 
 Rispetto alla prima passata, Primal recupera gli ottimi di `DPKLO1`, `QBORE3D`, `QBRANDY`, `QPCBOEI1`, `QSTANDAT`, `VALUES`.
+
+Nel follow-up del **2026-12-13** Primal recupera 11 ottimi, ciascuno
+confermato in tre prove. Le quattro nuove vittorie su tempi di solve
+sono `CVXQP2_S`, `QSHIP04L`, `QSHIP08S` e `QSHIP12S`. HiGHS ha la
+mediana più bassa su `QSHIP04S` e vince due prove su tre. Gli altri sei ottimi verificati sono `CONT-300`,
+`EXDATA`, `LISWET4`, `QETAMACR`, `QSHELL` e `UBH1`. I test di
+copertura individuano 49 istanze ancora senza ottimo Primal verificato.
 
 ### Esiti delle 138 istanze
 
@@ -245,16 +264,16 @@ Rispetto alla prima passata, Primal recupera gli ottimi di `DPKLO1`, `QBORE3D`, 
 | `CONT-101` | Ottimo verificato | Limite 60 s | `3.70e-11` | — | ≈456.09 | — |
 | `CONT-200` | Ottimo verificato | Limite 60 s | `9.97e-14` | — | ≈16217 | — |
 | `CONT-201` | Ottimo verificato | Limite 60 s | `1.68e-09` | — | ≈16435 | — |
-| `CONT-300` | Limite RSS | Limite 60 s | — | — | — | — |
+| `CONT-300` | Ottimo verificato | Limite 60 s | `2.33e-09` | — | 58313 | — |
 | `CVXQP1_L` | Ottimo verificato | Limite 60 s | `3.54e-10` | — | ≈26904 | — |
 | `CVXQP1_M` | Ottimo verificato | Ottimo verificato | `5.25e-10` | `5.52e-11` | **29.042** | 40.533 |
-| `CVXQP1_S` | Ottimo verificato | Ottimo verificato | `8.95e-10` | `4.58e-10` | **0.47121** | 0.892 |
+| `CVXQP1_S` | Ottimo verificato | Ottimo verificato | `6.71e-12` | `4.58e-10` | **0.47325** | 0.93333 |
 | `CVXQP2_L` | Ottimo verificato | Ottimo verificato | `1.79e-10` | `1.06e-11` | **14375** | 26738 |
 | `CVXQP2_M` | Ottimo verificato | Ottimo verificato | `1.63e-10` | `1.05e-10` | **24.189** | 28.107 |
-| `CVXQP2_S` | KKT fuori tolleranza | Ottimo verificato | `1.30e-08` | `1.02e-09` | — | ≈0.75579 |
+| `CVXQP2_S` | Ottimo verificato | Ottimo verificato | `3.98e-10` | `1.02e-09` | **0.40942** | 0.75783 |
 | `CVXQP3_L` | Ottimo verificato | Ottimo verificato | `2.25e-10` | `9.06e-09` | 21738 | **8998.7** |
 | `CVXQP3_M` | Ottimo verificato | Ottimo verificato | `1.53e-10` | `7.08e-09` | **45.286** | 57.457 |
-| `CVXQP3_S` | Ottimo verificato | Ottimo verificato | `5.02e-10` | `4.23e-10` | **0.56729** | 1.0252 |
+| `CVXQP3_S` | Ottimo verificato | Ottimo verificato | `6.65e-13` | `4.23e-10` | **0.67888** | 1.03579 |
 | `DPKLO1` | Ottimo verificato | KKT fuori tolleranza | `9.87e-12` | `4.25e-06` | ≈1.3463 | — |
 | `DTOC3` | Ottimo verificato | Errore solver | `3.73e-10` | — | ≈1972.6 | — |
 | `DUAL1` | Ottimo verificato | Ottimo verificato | `1.49e-14` | `7.19e-09` | **0.27204** | 1.1444 |
@@ -265,7 +284,7 @@ Rispetto alla prima passata, Primal recupera gli ottimi di `DPKLO1`, `QBORE3D`, 
 | `DUALC2` | Ottimo verificato | Ottimo verificato | `1.62e-09` | `1.57e-11` | **0.15671** | 0.59696 |
 | `DUALC5` | Ottimo verificato | Ottimo verificato | `4.07e-09` | `6.30e-11` | **0.091583** | 0.58775 |
 | `DUALC8` | Ottimo verificato | Ottimo verificato | `9.54e-10` | `1.88e-12` | **0.20471** | 0.96329 |
-| `EXDATA` | Limite 60 s | KKT fuori tolleranza | — | `2.41e-05` | — | — |
+| `EXDATA` | Ottimo verificato | KKT fuori tolleranza | `2.03e-13` | `2.41e-05` | 836.03 | — |
 | `GENHS28` | Ottimo verificato | KKT fuori tolleranza | `3.31e-14` | `1.62e-08` | ≈0.062833 | — |
 | `GOULDQP2` | Ottimo verificato | KKT fuori tolleranza | `1.05e-09` | `5.93e-03` | ≈1.4454 | — |
 | `GOULDQP3` | Ottimo verificato | KKT fuori tolleranza | `5.94e-12` | `2.03e-07` | ≈1.3195 | — |
@@ -288,7 +307,7 @@ Rispetto alla prima passata, Primal recupera gli ottimi di `DPKLO1`, `QBORE3D`, 
 | `LISWET12` | Limite iterazioni | KKT fuori tolleranza | — | `1.20e-05` | — | — |
 | `LISWET2` | Limite iterazioni | KKT fuori tolleranza | — | `2.00e-07` | — | — |
 | `LISWET3` | Ottimo verificato | KKT fuori tolleranza | `9.89e-09` | `1.45e-03` | ≈2168.5 | — |
-| `LISWET4` | Limite iterazioni | KKT fuori tolleranza | — | `1.54e-04` | — | — |
+| `LISWET4` | Ottimo verificato | KKT fuori tolleranza | `6.21e-10` | `1.54e-04` | 46.266 | — |
 | `LISWET5` | Ottimo verificato | KKT fuori tolleranza | `2.23e-09` | `4.35e-05` | ≈1989.1 | — |
 | `LISWET6` | Limite iterazioni | KKT fuori tolleranza | — | `1.60e-03` | — | — |
 | `LISWET7` | Limite iterazioni | KKT fuori tolleranza | — | `3.27e-06` | — | — |
@@ -315,7 +334,7 @@ Rispetto alla prima passata, Primal recupera gli ottimi di `DPKLO1`, `QBORE3D`, 
 | `QBRANDY` | Ottimo verificato | KKT fuori tolleranza | `3.60e-09` | `5.75e-05` | ≈12.62 | — |
 | `QCAPRI` | Limite iterazioni | Errore solver | — | — | — | — |
 | `QE226` | Limite iterazioni | Errore solver | — | — | — | — |
-| `QETAMACR` | Limite iterazioni | KKT fuori tolleranza | — | `3.44e-08` | — | — |
+| `QETAMACR` | Ottimo verificato | KKT fuori tolleranza | `3.45e-12` | `3.44e-08` | 13.770 | — |
 | `QFFFFF80` | KKT fuori tolleranza | KKT fuori tolleranza | `1.50e-08` | `1.40e-02` | — | — |
 | `QFORPLAN` | Lettura | Lettura | — | — | — | — |
 | `QGFRDXPN` | KKT fuori tolleranza | KKT fuori tolleranza | `8.43e-06` | `4.36e-08` | — | — |
@@ -347,13 +366,13 @@ Rispetto alla prima passata, Primal recupera gli ottimi di `DPKLO1`, `QBORE3D`, 
 | `QSEBA` | Ottimo verificato | KKT fuori tolleranza | `1.80e-09` | `3.91e-07` | ≈49.548 | — |
 | `QSHARE1B` | KKT fuori tolleranza | Errore solver | `2.95e-08` | — | — | — |
 | `QSHARE2B` | KKT fuori tolleranza | KKT fuori tolleranza | `3.03e-04` | `7.72e-08` | — | — |
-| `QSHELL` | Limite iterazioni | KKT fuori tolleranza | — | `1.02e-08` | — | — |
-| `QSHIP04L` | KKT fuori tolleranza | Ottimo verificato | `4.65e-08` | `9.67e-10` | — | ≈34.371 |
-| `QSHIP04S` | KKT fuori tolleranza | Ottimo verificato | `5.27e-08` | `9.71e-10` | — | ≈16.773 |
+| `QSHELL` | Ottimo verificato | KKT fuori tolleranza | `3.09e-11` | `1.02e-08` | 30.342 | — |
+| `QSHIP04L` | Ottimo verificato | Ottimo verificato | `1.34e-11` | `9.67e-10` | **27.767** | 35.980 |
+| `QSHIP04S` | Ottimo verificato | Ottimo verificato | `7.61e-11` | `9.71e-10` | 19.430 | 17.736 |
 | `QSHIP08L` | Ottimo verificato | Ottimo verificato | `7.71e-09` | `5.05e-10` | 14369 | **143.48** |
-| `QSHIP08S` | Limite iterazioni | Ottimo verificato | — | `5.12e-10` | — | ≈46.856 |
+| `QSHIP08S` | Ottimo verificato | Ottimo verificato | `1.31e-10` | `5.12e-10` | **25.375** | 49.065 |
 | `QSHIP12L` | Ottimo verificato | Ottimo verificato | `8.11e-10` | `1.40e-09` | 21723 | **174.53** |
-| `QSHIP12S` | Limite iterazioni | Ottimo verificato | — | `1.57e-09` | — | ≈68.989 |
+| `QSHIP12S` | Ottimo verificato | Ottimo verificato | `3.75e-12` | `1.57e-09` | **25.804** | 62.368 |
 | `QSIERRA` | Limite iterazioni | Errore solver | — | — | — | — |
 | `QSTAIR` | Limite iterazioni | Errore solver | — | — | — | — |
 | `QSTANDAT` | Ottimo verificato | KKT fuori tolleranza | `1.19e-12` | `1.61e-05` | ≈16.419 | — |
@@ -364,7 +383,7 @@ Rispetto alla prima passata, Primal recupera gli ottimi di `DPKLO1`, `QBORE3D`, 
 | `STCQP1` | Ottimo verificato | Ottimo verificato | `3.09e-10` | `1.66e-09` | **28.977** | 25972 |
 | `STCQP2` | KKT fuori tolleranza | KKT fuori tolleranza | `8.06e-08` | `1.33e-08` | — | — |
 | `TAME` | Ottimo verificato | KKT fuori tolleranza | `6.99e-12` | `5.00e-08` | ≈0.031292 | — |
-| `UBH1` | Limite iterazioni | Limite 60 s | — | — | — | — |
+| `UBH1` | Ottimo verificato | Limite 60 s | `1.15e-10` | — | 44.043 | — |
 | `VALUES` | Ottimo verificato | KKT fuori tolleranza | `1.34e-12` | `4.28e-08` | ≈36.031 | — |
 | `YAO` | Limite iterazioni | KKT fuori tolleranza | — | `1.97e-07` | — | — |
 | `ZECEVIC2` | Ottimo verificato | KKT fuori tolleranza | `4.82e-13` | `6.10e-08` | ≈0.060833 | — |

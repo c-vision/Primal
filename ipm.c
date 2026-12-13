@@ -1547,7 +1547,7 @@ done:
     if (!kkt->factor) qp_direct_free(kkt);
 }
 
-static int qp_direct_factor(QpDirect *kkt, int m, int nzQ, const double *Mv, double delta)
+static int qp_direct_factor(QpDirect *kkt, int m, int nzQ, const double *Mv, double delta, int retry)
 {
     for (int q = 0; q < nzQ; q++)
         if (kkt->map[q] >= 0) kkt->values[kkt->map[q]] = Mv[q];
@@ -1563,7 +1563,15 @@ static int qp_direct_factor(QpDirect *kkt, int m, int nzQ, const double *Mv, dou
         if (!(b->weight > 0.0) || !isfinite(b->weight)) return -1;
         kkt->values[kkt->map[b->variable_diag]] += coef*coef*b->weight;
     }
-    return spqd_factor(kkt->factor, kkt->values, 0.0);
+    int status = spqd_factor(kkt->factor, kkt->values, 0.0);
+    /* A tiny signed shift in equilibrated coordinates can recover pivots
+     * lost to cancellation. The solve still checks the unshifted equations. */
+    if (retry) {
+        const double shifts[] = {1e-12, 1e-10, 1e-8};
+        for (int i = 0; status && i < 3; i++)
+            status = spqd_factor(kkt->factor, kkt->values, shifts[i]);
+    }
+    return status;
 }
 
 static int qp_direct_apply(QpDirect *kkt, int n, int m, double delta, double *rhs)
@@ -1590,18 +1598,18 @@ static int qp_direct_apply(QpDirect *kkt, int n, int m, double delta, double *rh
 }
 
 /* Solve for both steps without forming M^-1 A'. Check the original
- * regularized equations and use the same factor for one refinement. */
+ * regularized equations and reuse the factor for refinement. */
 static int qp_direct_solve(QpDirect *kkt, int n, int m, const int *Qp,
                            const int *Qi, const double *Mv, const int *rp,
                            const int *ri, const double *rv, double delta,
                            const double *pr, const double *rhs,
-                           double *dx, double *dy)
+                           double *dx, double *dy, int refinements)
 {
     double *x = kkt->step, *y = x+n, *res = kkt->error;
     memcpy(x, rhs, (size_t)n * sizeof(*x));
     memcpy(y, pr, (size_t)m * sizeof(*y));
     if (qp_direct_apply(kkt, n, m, delta, x)) return -1;
-    for (int attempt = 0; attempt < 2; attempt++) {
+    for (int attempt = 0; attempt <= refinements; attempt++) {
         memcpy(res, rhs, (size_t)n * sizeof(*res));
         double scale = 1.0;
         for (int j = 0; j < n; j++) {
@@ -1629,7 +1637,7 @@ static int qp_direct_solve(QpDirect *kkt, int n, int m, const int *Qp,
             memcpy(dy, y, (size_t)m * sizeof(*dy));
             return 0;
         }
-        if (attempt || qp_direct_apply(kkt, n, m, delta, res)) return -1;
+        if (attempt == refinements || qp_direct_apply(kkt, n, m, delta, res)) return -1;
         for (int j = 0; j < n+m; j++) x[j] += res[j];
     }
     return -1;
@@ -1808,11 +1816,11 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
                 dyA[i] = fit;
                 tmpm[i] = obj;
             }
-            started = qp_direct_factor(&direct, m, nnzQ, Mval, 1e-9) == 0 &&
+            started = qp_direct_factor(&direct, m, nnzQ, Mval, 1e-9, 0) == 0 &&
                 qp_direct_solve(&direct, n, m, Qptr, Qrow, Mval, rptr, ridx, rval, 1e-9,
-                                dyA, tmpn, dxA, dyA) == 0 &&
+                                dyA, tmpn, dxA, dyA, 1) == 0 &&
                 qp_direct_solve(&direct, n, m, Qptr, Qrow, Mval, rptr, ridx, rval, 1e-9,
-                                tmpm, tmpn, dxA, y) == 0;
+                                tmpm, tmpn, dxA, y, 1) == 0;
         }
         if (!started) {
             Kd = malloc((size_t)m * m * sizeof(*Kd));
@@ -1859,7 +1867,9 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
         for (int j = 0; j < n; j++) { x[j] += dxg + 1e-6; z[j] += dzg + 1e-6; }
     }
 
-    int exact = large && direct.factor;
+    /* The exact complementarity diagonal also works on smaller systems
+     * where private bound elimination halves the primal dimension. */
+    int exact = direct.factor && (large || 2LL*direct.nbound == n);
     double bnorm = 1.0, cnorm = 1.0;
     for (int i = 0; i < m; i++) { double a = fabs(b[i]); if (a > bnorm) bnorm = a; }
     for (int j = 0; j < n; j++) { double a = fabs(c[j]); if (a > cnorm) cnorm = a; }
@@ -1907,7 +1917,16 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
                 for (int i = 0; i < m; i++) dobj += b[i] * y[i];
                 for (int j = 0; j < n; j++) dobj -= 0.5 * Qx[j] * x[j];
             }
-            if (!exact || fabs(pobj-dobj) <= tol_gap * (1.0 + fabs(pobj))) {
+            int row_feasible = 1;
+            /* On the conventionally regularized route a large RHS can
+             * hide a feasibility error on a row with a small RHS. */
+            if (!exact) for (int i = 0; i < m; i++) {
+                if (!(fabs(rp[i]) <= tol_pfeas*(1.0+fabs(b[i])))) {
+                    row_feasible = 0;
+                    break;
+                }
+            }
+            if (row_feasible && (!exact || fabs(pobj-dobj) <= tol_gap * (1.0 + fabs(pobj)))) {
                 status = IPM_OPTIMAL;
                 break;
             }
@@ -1934,11 +1953,17 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
                                                 ridx, rval, slack, delta, weight, condensed) : NULL;
         SpChol *Lm = NULL, *Lk = NULL;
         int use_direct = direct.factor &&
-            qp_direct_factor(&direct, m, nnzQ, Mval, delta) == 0;
+            qp_direct_factor(&direct, m, nnzQ, Mval, delta, exact) == 0;
 legacy:
         /* A rejected direct or condensed step recomputes both RHS solves
          * from the current iterate with the original Schur factorization. */
         if (!Lc && !use_direct) {
+            /* The sparse route must not touch multi-gigabyte dense Schur
+             * workspaces when a numerical step is rejected. */
+            if (large && sizeof(*W)*((double)n+m)*m > 1024.0*1024.0*1024.0) {
+                status = IPM_SINGULAR;
+                break;
+            }
             if (!W) W = malloc((size_t)n * m * sizeof(*W));
             if (!Kd) Kd = malloc((size_t)m * m * sizeof(*Kd));
             if (!W || !Kd) { status = IPM_MEMORY; break; }
@@ -1970,7 +1995,7 @@ legacy:
         for (int j = 0; j < n; j++) u[j] = -x[j] * z[j] / (x[j] + dp) - rd[j];
         if (use_direct) {
             if (qp_direct_solve(&direct, n, m, Qptr, Qrow, Mval, rptr, ridx, rval,
-                                delta, rp, u, dxA, dyA)) {
+                                delta, rp, u, dxA, dyA, exact ? 5 : 1)) {
                 use_direct = 0;
                 goto legacy;
             }
@@ -2019,7 +2044,7 @@ legacy:
         for (int j = 0; j < n; j++) u[j] = (sigma*mu - x[j]*z[j] - dxA[j]*dzA[j]) / (x[j] + dp) - rd[j];
         if (use_direct) {
             if (qp_direct_solve(&direct, n, m, Qptr, Qrow, Mval, rptr, ridx, rval,
-                                delta, rp, u, dxC, tmpm)) {
+                                delta, rp, u, dxC, tmpm, exact ? 5 : 1)) {
                 use_direct = 0;
                 goto legacy;
             }

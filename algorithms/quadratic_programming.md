@@ -1,7 +1,7 @@
 # Quadratic programming
 
-**Verified against** revision `1f2ddee` (`ipm.c`, `primal_std.c`,
-`primal_optimize.c`, `primal_quad.c`, `stdform.c`).
+**Implementation files**. `ipm.c`, `primal_std.c`, `primal_optimize.c`,
+`primal_quad.c`, and `stdform.c`.
 
 ## Learning objectives and prerequisites
 
@@ -61,8 +61,9 @@ $\delta=10^{-6}$ at the start, and replaces the second equation by
 $A\Delta x+\delta\Delta y=-r_p$. Once the primal residual and gap pass their
 tolerances, the sparse engine tries $\delta=\max(10^{-12},\min(10^{-6},\mu))$
 to reduce the perturbation in the final stationarity steps.
-For the large sparse augmented route, PRIMAL uses the exact diagonal
-$D_{jj}=z_j/x_j$. It chooses the dual shift using the objective coefficient
+PRIMAL uses the exact diagonal $D_{jj}=z_j/x_j$ on the large sparse
+augmented route and on smaller systems whose private bound elimination
+halves the primal dimension. It chooses the dual shift using the objective coefficient
 scale in standard form,
 
 $$
@@ -75,7 +76,12 @@ multipliers by the same constant. Reducing the shift as the objective
 scale grows limits the perturbation $\delta\Delta y$ in the equality
 equations. Before accepting an optimum, PRIMAL also evaluates the primal
 and dual objectives. A small complementarity product alone can miss the
-gap when the residual of an equality carries a large multiplier.
+gap when the residual of an equality carries a large multiplier. With
+conventional regularization, each standard-form row must also pass its
+own feasibility check, scaled by one plus the magnitude of its right-hand
+side. On large sparse QPs, the original-coordinate postsolve can zero a
+small inactive bound price when doing so restores the requested objective
+gap and the change in stationarity stays within the dual tolerance.
 The dense engine (`ipm_solve_std`) factors the augmented matrix
 $\begin{pmatrix}-(Q+D+\delta I)&A^\top\\A&-\delta I\end{pmatrix}$ with
 $\delta=10^{-8}$ (raised by a factor of 100 if the factorization fails). The two
@@ -138,12 +144,15 @@ for $N$ live vertices. The work to update the graph depends on the
 cliques involved in each elimination. The symbolic
 factorization finds contiguous runs at the ends of columns so the numerical
 factorization can update these entries with sequential memory access.
-The solver allocates the potentially dense Schur workspace only on fallback.
-The solver checks each direction
-in the original regularized equations, using the same residual criteria
-as the condensed route below. One refinement step reuses the factor.
-If factorization or a direction check fails, the iteration computes
-both directions by the original Schur complement. Test `T342` checks
+The solver checks each direction in the regularized equations. It reuses the
+factor for one refinement with conventional regularization and up to five
+with exact complementarity. If a pivot fails with exact complementarity,
+it tries signed diagonal shifts of $10^{-12}$, $10^{-10}$ and $10^{-8}$ in
+the equilibrated coordinates. The direction check still uses the matrix
+before these extra shifts. If the
+factor or direction checks fail, PRIMAL recomputes both directions with
+the Schur complement when its dense workspaces fit the 1 GiB limit for
+large sparse QPs. Test `T342` checks
 the primal solution, equality and bound multipliers, and objective
 on coupled quadratic pairs. Test `T353` extends the check to standard
 forms with 960 and 2,400 rows, covering both pivot selectors. It also
@@ -271,6 +280,64 @@ parallel to the row normal $(1,1)$ with multiplier 1. The constraint $x_1=3$
 is inactive. Analytic figure produced by
 [`figures/make_figures.c`](figures/make_figures.c) at `1f2ddee`, which checks the
 optimum, the objective and the multiplier against PRIMAL.*
+
+## Quadratic objectives with absolute-value penalties
+
+Suppose a model uses an auxiliary variable $t_j$ with positive linear
+cost $d_j$ and rows $t_j\ge k_jx_j$ and $t_j\ge-k_jx_j$, with $k_j>0$.
+When these are the only constraints on $t_j$ apart from $t_j\ge0$, its
+optimal value for any fixed $x_j$ is $k_j|x_j|$. Substituting it gives
+the equivalent reduced QP with an absolute-value penalty.
+
+$$
+\min_{l\le x\le u}\ \tfrac12x^\top Hx+c^\top x+
+\sum_j w_j|x_j|,\qquad a^\top x=b,\qquad w_j=d_jk_j.
+$$
+
+In `qp_absolute_epigraph`, PRIMAL detects this structure from coefficients
+and bounds. It checks that $H$ is positive definite, then splits the smooth
+equality-constrained problem from the box and penalty using the
+alternating direction method of multipliers (ADMM). For penalty $\rho>0$, set $B=H+\rho I$ and let $z$ and $d$ denote the current
+box iterate and scaled splitting multiplier. The smooth update is
+
+$$
+u=B^{-1}(\rho(z-d)-c),\qquad v=B^{-1}a,\qquad
+x=u-v\,\frac{a^\top u-b}{a^\top v}.
+$$
+
+With relaxation $\theta=1.6$, the second update acts coordinate by
+coordinate on $s=\theta x+(1-\theta)z+d$.
+
+$$
+z_j^+=\min\{u_j^{\mathrm{box}},\max\{l_j,
+\mathrm{sign}(s_j)\max(|s_j|-w_j/\rho,0)\}\},\qquad d^+=s-z^+.
+$$
+
+Here $u_j^{\mathrm{box}}$ is the original upper bound. Soft thresholding is
+the proximal map of the absolute value. Clipping adds the box constraint
+because the one-dimensional objective decreases toward the soft-threshold
+minimizer and increases away from it. The dense factor of $B$ costs
+$O(n^3)$ to build and $O(n^2)$ memory. It is reused for the $O(n^2)$
+triangular solves in each iteration.
+
+Periodically, PRIMAL fixes the zero and bound coordinates identified by
+the box iterate, then solves an equality-constrained QP on the remaining
+coordinates with each sign fixed. It reconstructs the original auxiliary
+variables and their row prices. For example, when $x_j>0$ the row
+$t_j\ge k_jx_j$ carries all the auxiliary cost and the row
+$t_j\ge-k_jx_j$ carries zero. At $x_j=0$, the cost can be split between
+the two rows to match the required subgradient. The route publishes an
+optimum only when the original task passes its checks and falls back
+to the general QP solver when the structure or certificate fails.
+
+For a two-variable example, take $H=I$, $c=(-4,3)$, unit penalty
+weights, bounds $[-3,3]$ and $x_1+x_2=0$. Substituting $x=(s,-s)$ gives
+$s^2-7s+2|s|$. On the positive branch the derivative $2s-5$ vanishes at
+$s=2.5$, within the box. The solution uses $t=(2.5,2.5)$ and both
+epigraphs carry unit prices on their active sides.
+
+Test `T356` checks both signs, a zero coordinate, an active upper bound,
+and the recovered prices. [EXDATA measurements](../BENCHMARKS.md#qp-di-grandi-dimensioni)
 
 ## Working sets for QPs on a simplex
 

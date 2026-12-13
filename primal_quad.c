@@ -1245,22 +1245,210 @@ done:
     return solved;
 }
 
+typedef struct {
+    int variable, auxiliary, row[2];
+    double coef[2], slope, weight;
+} QpAbsolute;
+
+/* Refit the smooth free coordinates of the face identified by splitting.
+ * The other coordinates are exactly zero or at an original bound. */
+static int qp_absolute_polish(PRIMALtask_t t, int sense, int eq, int n,
+                              const QpAbsolute *pair, const DMat *H, const double *a,
+                              const double *x, int *free_id, double *work)
+{
+    double *u = work, *v = u+n, *p = v+n, *y = p+t->numvar;
+    double rhs = t->blc[eq];
+    int nf = 0;
+    for (int j = 0; j < n; j++) {
+        int var = pair[j].variable;
+        p[var] = x[j];
+        if (x[j] != 0.0 && x[j] > t->blx[var] && x[j] < t->bux[var]) {
+            free_id[nf++] = j;
+            p[var] = 0.0;
+        } else {
+            rhs -= a[j]*x[j];
+        }
+    }
+    DMat *L = dmat_new(nf, nf);
+    if (!L) return 0;
+    for (int i = 0; i < nf; i++) {
+        int j = free_id[i];
+        u[i] = -sense*t->c[pair[j].variable] - copysign(pair[j].weight, x[j]);
+        v[i] = a[j];
+        for (int k = 0; k < n; k++) u[i] -= H->v[j][k]*p[pair[k].variable];
+        for (int k = 0; k <= i; k++) L->v[i][k] = H->v[j][free_id[k]];
+    }
+    if (dmat_cholesky(L, nf)) { dmat_free(L); return 0; }
+    dmat_chol_solve(L, u, nf);
+    dmat_chol_solve(L, v, nf);
+    dmat_free(L);
+    double denom = 0.0, residual = -rhs;
+    for (int i = 0; i < nf; i++) {
+        denom += a[free_id[i]]*v[i];
+        residual += a[free_id[i]]*u[i];
+    }
+    double lambda = denom > 0.0 ? residual/denom : 0.0;
+    if (!isfinite(lambda)) return 0;
+    for (int i = 0; i < nf; i++) {
+        int j = free_id[i], var = pair[j].variable;
+        double z = u[i]-lambda*v[i];
+        if (!(z*x[j] > 0.0 && z >= t->blx[var] && z <= t->bux[var])) return 0;
+        p[var] = z;
+    }
+    y[eq] = lambda;
+    for (int j = 0; j < n; j++) {
+        const QpAbsolute *b = &pair[j];
+        double z = p[b->variable];
+        double grad = sense*t->c[b->variable] + lambda*a[j];
+        for (int k = 0; k < n; k++) grad += H->v[j][k]*p[pair[k].variable];
+        double cost = sense*t->c[b->auxiliary];
+        double share = z != 0.0 ? copysign(cost, z) :
+            fmax(-cost, fmin(cost, -grad/b->slope));
+        p[b->auxiliary] = b->slope*fabs(z);
+        y[b->row[0]] = (-0.5*cost-0.5*share)/b->coef[0];
+        y[b->row[1]] = (-0.5*cost+0.5*share)/b->coef[1];
+    }
+    if (t->opt_deadline >= 0.0 && (double)clock() >= t->opt_deadline) return 0;
+    return qp_face_publish(t, sense, p, y);
+}
+
+/* Eliminate each positive-cost epigraph t >= k|x|. Split the smooth QP
+ * with one equality from the box and absolute-value term. A single
+ * Cholesky factor handles the equality-constrained ADMM steps. */
+static int qp_absolute_epigraph(PRIMALtask_t t, int sense, int budget)
+{
+    int full = t->numvar, m = t->numcon, n = full/2;
+    if (n < 16 || n > 2048 || full != 2*n || m < full+1 ||
+        t->qt_n < 8*n) return 0;
+    int eq = -1, rows = 0;
+    for (int i = 0; i < m; i++) {
+        if (t->bkc[i] == PRIMAL_BK_FR) continue;
+        rows++;
+        if (eq < 0 && t->bkc[i] == PRIMAL_BK_FX) eq = i;
+        else if (t->bkc[i] != PRIMAL_BK_LO || t->blc[i] != 0.0) return 0;
+    }
+    if (eq < 0 || rows != full+1) return 0;
+    QpAbsolute *pair = calloc((size_t)n, sizeof(*pair));
+    int *idx = malloc(((size_t)full + m+n)*sizeof(*idx));
+    double *work = calloc((size_t)7*n+full+2*(size_t)m, sizeof(*work));
+    DMat *H = NULL, *L = NULL;
+    int nc = 0, solved = 0;
+    if (!pair || !idx || !work) goto done;
+    int *owner = idx+full, *used = owner+m;
+    double *rowcoef = work, *a = rowcoef+m, *x = a+n, *dual = x+n;
+    double *v = dual+n, *w = v+n, *polish = w+n;
+    for (int i = 0; i < m; i++) owner[i] = -1;
+    for (int j = 0; j < full; j++) {
+        idx[j] = -1;
+        if (t->bkx[j] == PRIMAL_BK_LO && t->blx[j] == 0.0 &&
+            sense*t->c[j] > 0.0 && t->cols[j].nz == 2) continue;
+        if (nc >= n || t->bkx[j] != PRIMAL_BK_RA ||
+            !(isfinite(t->blx[j]) && isfinite(t->bux[j]) &&
+              t->blx[j] < 0.0 && t->bux[j] > 0.0)) goto done;
+        const Col *col = &t->cols[j];
+        int count = 0;
+        for (int k = 0; k < col->nz; k++) {
+            int i = col->sub[k];
+            if (i == eq) { a[nc] += col->val[k]; continue; }
+            if (owner[i] >= 0 || col->val[k] == 0.0) goto done;
+            owner[i] = nc;
+            rowcoef[i] = col->val[k];
+            count++;
+        }
+        if (count != 2) goto done;
+        idx[j] = nc;
+        pair[nc++].variable = j;
+    }
+    if (nc != n) goto done;
+    for (int j = 0; j < full; j++) if (idx[j] < 0) {
+        const Col *c = &t->cols[j];
+        int i = c->sub[0], k = c->sub[1];
+        int p = owner[i];
+        if (p < 0 || p != owner[k] || i == k || pair[p].weight != 0.0 ||
+            !(c->val[0] > 0.0 && c->val[1] > 0.0)) goto done;
+        int plus = rowcoef[i] < 0.0 ? 0 : 1;
+        i = c->sub[plus]; k = c->sub[1-plus];
+        double ci = c->val[plus], ck = c->val[1-plus];
+        double slope = -rowcoef[i]/ci;
+        if (!(slope > 0.0 && isfinite(slope) && rowcoef[k]/ck == slope &&
+              -rowcoef[i]*ck == rowcoef[k]*ci)) goto done;
+        pair[p].auxiliary = j;
+        pair[p].row[0] = i; pair[p].row[1] = k;
+        pair[p].coef[0] = ci; pair[p].coef[1] = ck;
+        pair[p].slope = slope;
+        pair[p].weight = (sense*t->c[j])*slope;
+        if (!(pair[p].weight > 0.0 && isfinite(pair[p].weight))) goto done;
+    }
+    H = dmat_new(n, n);
+    L = dmat_new(n, n);
+    if (!H || !L) goto done;
+    for (int q = 0; q < t->qt_n; q++) {
+        int i = idx[t->qt_i[q]], j = idx[t->qt_j[q]];
+        if (i < 0 || j < 0 || !isfinite(t->qt_v[q])) goto done;
+        H->v[i][j] += sense*t->qt_v[q];
+        if (i != j) H->v[j][i] += sense*t->qt_v[q];
+    }
+    double rho = 0.0;
+    for (int j = 0; j < n; j++) {
+        memcpy(L->v[j], H->v[j], (size_t)(j+1)*sizeof(double));
+        rho += H->v[j][j];
+    }
+    rho /= 32.0*n;
+    /* Check positive definiteness before adding the splitting penalty. */
+    if (!(rho > 0.0 && isfinite(rho)) || dmat_cholesky(L, n)) goto done;
+    for (int j = 0; j < n; j++) {
+        memcpy(L->v[j], H->v[j], (size_t)(j+1)*sizeof(double));
+        L->v[j][j] += rho;
+        w[j] = a[j];
+    }
+    if (dmat_cholesky(L, n)) goto done;
+    dmat_chol_solve(L, w, n);
+    double scale = dvec_dot(n, a, w);
+    if (!(scale > 0.0 && isfinite(scale))) goto done;
+    for (int it = 1; it <= budget; it++) {
+        if (t->opt_deadline >= 0.0 && (double)clock() >= t->opt_deadline) break;
+        for (int j = 0; j < n; j++) v[j] = rho*(x[j]-dual[j])-sense*t->c[pair[j].variable];
+        dmat_chol_solve(L, v, n);
+        double lambda = (dvec_dot(n, a, v)-t->blc[eq])/scale;
+        for (int j = 0; j < n; j++) {
+            int var = pair[j].variable;
+            double s = 1.6*(v[j]-lambda*w[j])-0.6*x[j]+dual[j];
+            double soft = copysign(fmax(0.0, fabs(s)-pair[j].weight/rho), s);
+            x[j] = fmax(t->blx[var], fmin(t->bux[var], soft));
+            dual[j] = s-x[j];
+        }
+        if (it % 32 == 0 || it == budget) {
+            solved = qp_absolute_polish(t, sense, eq, n, pair, H, a, x, used, polish);
+            if (solved) break;
+        }
+    }
+done:
+    dmat_free(H); dmat_free(L);
+    free(pair); free(idx); free(work);
+    return solved;
+}
+
 /* The ordinary QP path handles any unrecognized shape or failed certificate. */
 int qp_working_set(PRIMALtask_t t, int sense)
 {
     int n = t->numvar, nr = t->numcon, eq = -1, upper = 0, other = 0;
-    if (n < 2 || nr > 2*QP_FACE_MAX || !t->presolve || t->presolve_level < 1 ||
+    if (n < 2 || !t->presolve || t->presolve_level < 1 ||
         t->optimizer != PRIMAL_OPTIMIZER_FREE || t->has_warm || t->cbfn || t->progcb ||
-        t->optimizer_max_time >= 0.0 || t->lower_obj_cut > -0.5*DBL_MAX ||
+        t->lower_obj_cut > -0.5*DBL_MAX ||
         t->upper_obj_cut < 0.5*DBL_MAX || t->intpnt_max_cor >= 0) return 0;
+    int limit = iter_cap(t->max_iter_intpnt);
+    if (limit <= 1) return 0;
+    if (qp_absolute_epigraph(t, sense, limit < 128 ? limit : 128)) {
+        tlog(t, "optimal solution found (absolute-value QP splitting)\n");
+        return 1;
+    }
+    if (nr > 2*QP_FACE_MAX || t->optimizer_max_time >= 0.0) return 0;
     for (int i = 0; i < nr; i++) {
         if (t->bkc[i] == PRIMAL_BK_FR) continue;
         if (t->bkc[i] == PRIMAL_BK_FX && eq < 0) eq = i;
         else if (t->bkc[i] == PRIMAL_BK_UP) upper++;
         else other++;
     }
-    int limit = iter_cap(t->max_iter_intpnt);
-    if (limit <= 1) return 0;
     int size = eq >= 0 ? n : upper;
     int ok = 0;
     if (n >= 8 && !other && size > 0 && size <= QP_FACE_MAX) {

@@ -26,6 +26,45 @@
  * when GMB_DBG is set, so the binary is untouched otherwise. */
 clock_t g_phase_t0;
 
+/* After recovering z from stationarity, roundoff prices on inactive bounds
+ * can accumulate in the original objective even when each price is tiny.
+ * Recheck the gap before publishing a version with those prices set to zero.
+ * Each change to stationarity is bounded by the requested dual tolerance. */
+static int qp_refine_bound_prices(PRIMALtask_t t, const double *y, double *z,
+                                  double primal, double half_q, double *dual)
+{
+    double dtol = fmin(1e-8, t->tol_qo_dfeas), change = 0.0, d = -half_q;
+    for (int i = 0; i < t->numcon; i++) {
+        if (y[i] == 0.0) continue;
+        double lo, up;
+        bound_range(t->bkc[i], t->blc[i], t->buc[i], &lo, &up);
+        double b = y[i] > 0.0 ? up : lo;
+        if (!isfinite(b)) return 0;
+        d -= b*y[i];
+    }
+    for (int j = 0; j < t->numvar; j++) {
+        if (z[j] == 0.0) continue;
+        double lo, up;
+        bound_range(t->bkx[j], t->blx[j], t->bux[j], &lo, &up);
+        double b = z[j] > 0.0 ? up : lo;
+        if (!isfinite(b)) return 0;
+        d -= b*z[j];
+        if (fabs(z[j]) <= dtol && fabs(t->x[j]-b) > t->tol_qo_pfeas*(1.0+fabs(b)))
+            change += b*z[j];
+    }
+    double tol = t->tol_qo_gap*(1.0+fmax(fabs(d), fabs(primal)));
+    if (!(fabs(d-primal) > tol &&
+          fabs(d+change-primal) <= t->tol_qo_gap*(1.0+fmax(fabs(d+change), fabs(primal)))))
+        return 0;
+    for (int j = 0; j < t->numvar; j++) {
+        if (z[j] == 0.0 || fabs(z[j]) > dtol) continue;
+        double b = z[j] > 0.0 ? t->bux[j] : t->blx[j];
+        if (fabs(t->x[j]-b) > t->tol_qo_pfeas*(1.0+fabs(b))) z[j] = 0.0;
+    }
+    *dual = d+change;
+    return 1;
+}
+
 /* Route the task to the engine selected by its model shape (MIP, SDP, conic,
  * QP or LP/QP), after validating ranged bounds and preparing the solve
  * buffers. Returns the engine's result code. */
@@ -498,6 +537,17 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
     }
     free(bt_lorow); free(bt_uprow); free(bt_locoef); free(bt_upcoef); free(bt_lx); free(bt_ux);
 
+    /* ---------- objective values ---------- */
+    /* primal: original objective (as written) */
+    double po = t->cfix;
+    for (int j = 0; j < nvar; j++) po += t->c[j] * t->x[j];
+    if (t->has_qobj) po += 0.5 * xQx;   /* xQx = x'Qx (original Q, sparse) */
+    t->pobj = po;
+
+    double refined_dual = 0.0;
+    int refined = method == 3 && sf->m > 600 &&
+        qp_refine_bound_prices(t, ymin, zmin, s*(po-t->cfix), 0.5*s*xQx, &refined_dual);
+
     /* reported duals: y = s*ymin, z = s*zmin; sign-split into slc/suc/slx/sux */
     for (int i = 0; i < ncon; i++) {
         double yy = s * ymin[i];
@@ -510,13 +560,6 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         t->slx[j] = zz < 0.0 ? zz : 0.0;
         t->sux[j] = zz > 0.0 ? zz : 0.0;
     }
-
-    /* ---------- objective values ---------- */
-    /* primal: original objective (as written) */
-    double po = t->cfix;
-    for (int j = 0; j < nvar; j++) po += t->c[j] * t->x[j];
-    if (t->has_qobj) po += 0.5 * xQx;   /* xQx = x'Qx (original Q, sparse) */
-    t->pobj = po;
 
     /* dual (min form): dobj_min = -(sum ymin_i * b_i^act + sum zmin_j * xb_j^act)
      * - 1/2 x'(sQ) x ; reported in the original sense via s. */
@@ -538,7 +581,7 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
     /* cfix is in pobj (above) and in neither sum: without it the published dual
      * is the dual of the model minus its constant. Added unscaled because it is
      * a term of the objective as written, not of the min-normalized one. */
-    t->dobj = s * dob + t->cfix;
+    t->dobj = s * (refined ? refined_dual : dob) + t->cfix;
 
     t->has_sol = 1;
     t->solsta = PRIMAL_SOL_STA_OPTIMAL;
