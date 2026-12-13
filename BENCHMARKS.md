@@ -219,9 +219,9 @@ Un tempo preceduto da ≈ viene da una sola prova di copertura.
 
 | Esito | Primal | HiGHS |
 |---|---:|---:|
-| Ottimo verificato | 89 | 30 |
-| KKT fuori tolleranza | 14 | 72 |
-| Limite iterazioni | 30 | 0 |
+| Ottimo verificato | 106 | 30 |
+| KKT fuori tolleranza | 12 | 72 |
+| Limite iterazioni | 15 | 0 |
 | Limite 60 s | 0 | 14 |
 | Lettura | 4 | 4 |
 | Modello diverso | 1 | 1 |
@@ -243,7 +243,18 @@ confermato in tre prove. Le quattro nuove vittorie su tempi di solve
 sono `CVXQP2_S`, `QSHIP04L`, `QSHIP08S` e `QSHIP12S`. HiGHS ha la
 mediana più bassa su `QSHIP04S` e vince due prove su tre. Gli altri sei ottimi verificati sono `CONT-300`,
 `EXDATA`, `LISWET4`, `QETAMACR`, `QSHELL` e `UBH1`. I test di
-copertura individuano 49 istanze ancora senza ottimo Primal verificato.
+copertura di quel giro lasciavano 49 istanze aperte.
+
+Nel giro successivo del **2026-12-13**, lo screening dei 49 casi parte
+dai limiti di iterazione. Primal recupera **17 ottimi a `1e-8`**, ciascuno
+confermato in tre prove sul QPS originale. La regressione convessa risolve
+tutti i 12 `LISWET`, con mediane del solo solve tra 16,78 e 54,20 ms. Il
+massimo errore KKT della famiglia è `4.16e-10`. Si aggiungono
+`POWELL20`, `QFFFFF80`, `QGROW15`, `QGROW22`, `QISRAEL`, `QPCBOEI2`,
+`QSC205` e `QSCSD8`. `QSCFXM2` restituisce un punto candidato con
+errore primale `3.03e-4`. Restano 32 istanze senza ottimo verificato.
+La colonna HiGHS mantiene i risultati della campagna di riferimento.
+[Regressione convessa e ripartenza IPM](algorithms/quadratic_programming.md#convex-regression-with-second-difference-constraints)
 
 ### Esiti delle 138 istanze
 
@@ -301,22 +312,22 @@ copertura individuano 49 istanze ancora senza ottimo Primal verificato.
 | `HUESTIS` | Lettura | Lettura | — | — | — | — |
 | `KSIP` | Lettura | Lettura | — | — | — | — |
 | `LASER` | Modello diverso | Modello diverso | — | — | — | — |
-| `LISWET1` | Limite iterazioni | KKT fuori tolleranza | — | `3.87e-06` | — | — |
-| `LISWET10` | Limite iterazioni | KKT fuori tolleranza | — | `1.63e-05` | — | — |
-| `LISWET11` | Limite iterazioni | KKT fuori tolleranza | — | `6.60e-04` | — | — |
-| `LISWET12` | Limite iterazioni | KKT fuori tolleranza | — | `1.20e-05` | — | — |
-| `LISWET2` | Limite iterazioni | KKT fuori tolleranza | — | `2.00e-07` | — | — |
-| `LISWET3` | Ottimo verificato | KKT fuori tolleranza | `9.89e-09` | `1.45e-03` | ≈2168.5 | — |
-| `LISWET4` | Ottimo verificato | KKT fuori tolleranza | `6.21e-10` | `1.54e-04` | 46.266 | — |
-| `LISWET5` | Ottimo verificato | KKT fuori tolleranza | `2.23e-09` | `4.35e-05` | ≈1989.1 | — |
-| `LISWET6` | Limite iterazioni | KKT fuori tolleranza | — | `1.60e-03` | — | — |
-| `LISWET7` | Limite iterazioni | KKT fuori tolleranza | — | `3.27e-06` | — | — |
-| `LISWET8` | Limite iterazioni | KKT fuori tolleranza | — | `2.36e-04` | — | — |
-| `LISWET9` | Limite iterazioni | KKT fuori tolleranza | — | `2.37e-06` | — | — |
+| `LISWET1` | Ottimo verificato | KKT fuori tolleranza | `5.66e-11` | `3.87e-06` | 28.968 | — |
+| `LISWET10` | Ottimo verificato | KKT fuori tolleranza | `5.31e-11` | `1.63e-05` | 31.143 | — |
+| `LISWET11` | Ottimo verificato | KKT fuori tolleranza | `1.16e-11` | `6.60e-04` | 24.319 | — |
+| `LISWET12` | Ottimo verificato | KKT fuori tolleranza | `4.11e-10` | `1.20e-05` | 51.924 | — |
+| `LISWET2` | Ottimo verificato | KKT fuori tolleranza | `1.85e-12` | `2.00e-07` | 20.738 | — |
+| `LISWET3` | Ottimo verificato | KKT fuori tolleranza | `9.91e-14` | `1.45e-03` | 16.840 | — |
+| `LISWET4` | Ottimo verificato | KKT fuori tolleranza | `7.56e-14` | `1.54e-04` | 17.517 | — |
+| `LISWET5` | Ottimo verificato | KKT fuori tolleranza | `7.21e-13` | `4.35e-05` | 16.778 | — |
+| `LISWET6` | Ottimo verificato | KKT fuori tolleranza | `1.14e-13` | `1.60e-03` | 18.664 | — |
+| `LISWET7` | Ottimo verificato | KKT fuori tolleranza | `4.16e-10` | `3.27e-06` | 54.202 | — |
+| `LISWET8` | Ottimo verificato | KKT fuori tolleranza | `1.99e-10` | `2.36e-04` | 53.137 | — |
+| `LISWET9` | Ottimo verificato | KKT fuori tolleranza | `2.43e-10` | `2.37e-06` | 49.807 | — |
 | `LOTSCHD` | Ottimo verificato | KKT fuori tolleranza | `1.52e-12` | `1.10e-07` | ≈0.057208 | — |
 | `MOSARQP1` | Ottimo verificato | Errore solver | `5.07e-09` | — | ≈10.427 | — |
 | `MOSARQP2` | Ottimo verificato | Limite 60 s | `1.38e-09` | — | ≈33.661 | — |
-| `POWELL20` | Limite iterazioni | KKT fuori tolleranza | — | `2.00e-07` | — | — |
+| `POWELL20` | Ottimo verificato | KKT fuori tolleranza | `5.97e-10` | `2.00e-07` | 57.405 | — |
 | `PRIMAL1` | Ottimo verificato | Ottimo verificato | `1.21e-14` | `1.85e-09` | **0.32746** | 11.724 |
 | `PRIMAL2` | Ottimo verificato | Ottimo verificato | `1.03e-14` | `1.80e-09` | **0.67262** | 27.065 |
 | `PRIMAL3` | Ottimo verificato | Ottimo verificato | `1.50e-14` | `7.29e-09` | **1.2917** | 75.892 |
@@ -335,31 +346,31 @@ copertura individuano 49 istanze ancora senza ottimo Primal verificato.
 | `QCAPRI` | Limite iterazioni | Errore solver | — | — | — | — |
 | `QE226` | Limite iterazioni | Errore solver | — | — | — | — |
 | `QETAMACR` | Ottimo verificato | KKT fuori tolleranza | `3.45e-12` | `3.44e-08` | 13.770 | — |
-| `QFFFFF80` | KKT fuori tolleranza | KKT fuori tolleranza | `1.50e-08` | `1.40e-02` | — | — |
+| `QFFFFF80` | Ottimo verificato | KKT fuori tolleranza | `4.53e-09` | `1.40e-02` | 52.452 | — |
 | `QFORPLAN` | Lettura | Lettura | — | — | — | — |
 | `QGFRDXPN` | KKT fuori tolleranza | KKT fuori tolleranza | `8.43e-06` | `4.36e-08` | — | — |
-| `QGROW15` | KKT fuori tolleranza | Errore solver | `6.06e-08` | — | — | — |
-| `QGROW22` | KKT fuori tolleranza | Errore solver | `1.42e-04` | — | — | — |
+| `QGROW15` | Ottimo verificato | Errore solver | `6.19e-09` | — | 23.876 | — |
+| `QGROW22` | Ottimo verificato | Errore solver | `4.37e-09` | — | 39.964 | — |
 | `QGROW7` | Limite iterazioni | Errore solver | — | — | — | — |
-| `QISRAEL` | Limite iterazioni | KKT fuori tolleranza | — | `1.50e-06` | — | — |
+| `QISRAEL` | Ottimo verificato | KKT fuori tolleranza | `1.06e-10` | `1.50e-06` | 9.641 | — |
 | `QPCBLEND` | Ottimo verificato | Ottimo verificato | `4.34e-09` | `2.88e-10` | **1.0353** | 1.5437 |
 | `QPCBOEI1` | Ottimo verificato | KKT fuori tolleranza | `1.78e-11` | `2.78e-08` | ≈5.9948 | — |
-| `QPCBOEI2` | Limite iterazioni | KKT fuori tolleranza | — | `4.40e-08` | — | — |
+| `QPCBOEI2` | Ottimo verificato | KKT fuori tolleranza | `2.55e-09` | `4.40e-08` | 3.520 | — |
 | `QPCSTAIR` | Limite iterazioni | Limite 60 s | — | — | — | — |
 | `QPILOTNO` | Limite iterazioni | Errore solver | — | — | — | — |
 | `QPTEST` | Ottimo verificato | KKT fuori tolleranza | `1.61e-12` | `1.50e-08` | ≈0.043791 | — |
 | `QRECIPE` | Limite iterazioni | KKT fuori tolleranza | — | `4.84e-06` | — | — |
-| `QSC205` | Limite iterazioni | KKT fuori tolleranza | — | `3.69e-07` | — | — |
+| `QSC205` | Ottimo verificato | KKT fuori tolleranza | `2.54e-10` | `3.69e-07` | 1.940 | — |
 | `QSCAGR25` | Ottimo verificato | Errore solver | `2.33e-10` | — | ≈24.931 | — |
 | `QSCAGR7` | KKT fuori tolleranza | KKT fuori tolleranza | `2.58e-05` | `6.36e-07` | — | — |
 | `QSCFXM1` | KKT fuori tolleranza | KKT fuori tolleranza | `4.44e-06` | `3.64e-06` | — | — |
-| `QSCFXM2` | Limite iterazioni | KKT fuori tolleranza | — | `4.13e-06` | — | — |
+| `QSCFXM2` | KKT fuori tolleranza | KKT fuori tolleranza | `3.03e-04` | `4.13e-06` | — | — |
 | `QSCFXM3` | Limite iterazioni | KKT fuori tolleranza | — | `5.47e-06` | — | — |
 | `QSCORPIO` | Ottimo verificato | Ottimo verificato | `3.30e-09` | `2.89e-09` | **0.86692** | 1.95 |
 | `QSCRS8` | Limite iterazioni | KKT fuori tolleranza | — | `2.50e-05` | — | — |
 | `QSCSD1` | Ottimo verificato | KKT fuori tolleranza | `6.59e-09` | `1.30e-08` | ≈2.489 | — |
 | `QSCSD6` | KKT fuori tolleranza | KKT fuori tolleranza | `2.38e-08` | `2.99e-08` | — | — |
-| `QSCSD8` | Limite iterazioni | Limite 60 s | — | — | — | — |
+| `QSCSD8` | Ottimo verificato | Limite 60 s | `3.37e-09` | — | 100.171 | — |
 | `QSCTAP1` | KKT fuori tolleranza | KKT fuori tolleranza | `6.36e-08` | `2.52e-08` | — | — |
 | `QSCTAP2` | Ottimo verificato | Errore solver | `1.60e-11` | — | ≈9.4032 | — |
 | `QSCTAP3` | Ottimo verificato | Errore solver | `5.31e-13` | — | ≈9.1156 | — |

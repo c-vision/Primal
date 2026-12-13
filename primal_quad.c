@@ -1428,6 +1428,243 @@ done:
     return solved;
 }
 
+/* Fit consecutive coordinates with nonnegative second differences. */
+static double qp_second_diff(const double *x, int i)
+{
+    return (x[i+2]-x[i+1])-(x[i+1]-x[i]);
+}
+
+/* The dual Hessian is B diag(inv) B', where B takes second differences. */
+static void qp_fit_seed(PRIMALtask_t t, int n, int budget, const double *target,
+                        const double *inv, double *x, double *u, double *z)
+{
+    int m = n-2;
+    int *pattern = malloc(((size_t)4*m+1)*sizeof(*pattern));
+    double *work = malloc((size_t)7*m*sizeof(*work));
+    if (!pattern || !work) { free(pattern); free(work); return; }
+    int *row = pattern+m+1, nz = 0;
+    double *a = work, *r = a+3*m, *du = r+m, *dz = du+m, *cross = dz+m;
+    for (int i = 0; i < m; i++) {
+        pattern[i] = nz;
+        for (int j = i; j < m && j <= i+2; j++) row[nz++] = j;
+        u[i] = z[i] = 1.0;
+    }
+    pattern[m] = nz;
+    for (int it = 0; it < budget; it++) {
+        if (t->opt_deadline >= 0.0 && (double)clock() >= t->opt_deadline) break;
+        for (int j = 0; j < n; j++) {
+            double q = j < m ? u[j] : 0.0;
+            if (j > 0 && j <= m) q -= 2.0*u[j-1];
+            if (j > 1) q += u[j-2];
+            x[j] = target[j]+inv[j]*q;
+        }
+        double mu = dvec_dot(m,u,z)/m, largest = 0.0;
+        for (int i = 0; i < m; i++) {
+            r[i] = qp_second_diff(x,i)-z[i];
+            largest = fmax(largest,fabs(r[i]));
+            int p = pattern[i];
+            a[p++] = inv[i]+4.0*inv[i+1]+inv[i+2]+z[i]/u[i];
+            if (i+1 < m) a[p++] = -2.0*(inv[i+1]+inv[i+2]);
+            if (i+2 < m) a[p] = inv[i+2];
+            du[i] = -z[i]-r[i];
+        }
+        if (mu < 1e-14 && largest < 1e-9) break;
+        SpChol *factor = spchol_factor(m,pattern,row,a);
+        if (!factor) break;
+        int ok = spchol_solve(factor,du) == 0;
+        double ap = 1.0, ad = 1.0;
+        if (ok) {
+            for (int i = 0; i < m; i++) {
+                dz[i] = -z[i]*(1.0+du[i]/u[i]);
+                if (du[i] < 0.0) ap = fmin(ap,-u[i]/du[i]);
+                if (dz[i] < 0.0) ad = fmin(ad,-z[i]/dz[i]);
+            }
+            double aff = 0.0;
+            for (int i = 0; i < m; i++) aff += (u[i]+ap*du[i])*(z[i]+ad*dz[i]);
+            double s = fmin(1.0,fmax(0.0,aff/(m*mu)));
+            double centered = s*s*s*mu;
+            for (int i = 0; i < m; i++) {
+                cross[i] = (centered-du[i]*dz[i])/u[i]-z[i];
+                du[i] = cross[i]-r[i];
+            }
+            ok = spchol_solve(factor,du) == 0;
+        }
+        spchol_free(factor);
+        if (!ok) break;
+        ap = ad = 1.0;
+        for (int i = 0; i < m; i++) {
+            dz[i] = cross[i]-z[i]*du[i]/u[i];
+            if (du[i] < 0.0) ap = fmin(ap,-u[i]/du[i]);
+            if (dz[i] < 0.0) ad = fmin(ad,-z[i]/dz[i]);
+        }
+        if (!(ap > 0.0 && ad > 0.0)) break;
+        for (int i = 0; i < m; i++) {
+            u[i] += (0.995*ap)*du[i];
+            z[i] += (0.995*ad)*dz[i];
+        }
+    }
+    free(pattern); free(work);
+}
+
+/* Inactive rows are knots. Between knots the active second differences
+ * force a straight line. The weighted fit at the knots is tridiagonal. */
+static int qp_fit_face(int n, const unsigned char *active, const double *target,
+                       const double *inv, int *knots, double *x, double *price,
+                       double *diag, double *off, double *rhs)
+{
+    int count = 0;
+    knots[count++] = 0;
+    for (int i = 0; i < n-2; i++) if (!active[i]) knots[count++] = i+1;
+    knots[count++] = n-1;
+    memset(diag,0,(size_t)count*sizeof(*diag));
+    memset(off,0,(size_t)count*sizeof(*off));
+    memset(rhs,0,(size_t)count*sizeof(*rhs));
+    for (int j = 0; j+1 < count; j++) {
+        int l = knots[j], r = knots[j+1];
+        for (int k = l; k < r; k++) {
+            double b = (double)(k-l)/(r-l), a = 1.0-b;
+            double w = 1.0/inv[k], wt = w*target[k];
+            diag[j] += w*a*a; off[j] += w*a*b; diag[j+1] += w*b*b;
+            rhs[j] += a*wt; rhs[j+1] += b*wt;
+        }
+    }
+    diag[count-1] += 1.0/inv[n-1];
+    rhs[count-1] += target[n-1]/inv[n-1];
+    for (int i = 0; i < count; i++) {
+        if (!(diag[i] > 0.0) || !isfinite(diag[i])) return 0;
+        if (i+1 < count) {
+            double l = off[i]/diag[i];
+            diag[i+1] -= l*off[i];
+            rhs[i+1] -= l*rhs[i];
+        }
+    }
+    for (int i = count-1; i >= 0; i--)
+        rhs[i] = (rhs[i]-(i+1 < count ? off[i]*rhs[i+1] : 0.0))/diag[i];
+
+    memset(price,0,(size_t)(n-2)*sizeof(*price));
+    x[n-1] = rhs[count-1];
+    for (int j = 0; j+1 < count; j++) {
+        int l = knots[j], r = knots[j+1];
+        for (int k = l; k < r; k++) {
+            double b = (double)(k-l)/(r-l);
+            x[k] = (1.0-b)*rhs[j]+b*rhs[j+1];
+        }
+        /* Dirichlet solve for the row prices. The diagonal pivots of
+         * tridiag(-1,2,-1) are (s+2)/(s+1), counting from s=0. */
+        for (int k = l; k+1 < r; k++) {
+            double f = (double)(k-l)/(k-l+1);
+            price[k] = (target[k+1]-x[k+1])/inv[k+1] +
+                (k > l ? f*price[k-1] : 0.0);
+        }
+        for (int k = r-2; k >= l; k--) {
+            double f = (double)(k-l+1)/(k-l+2);
+            price[k] = f*(price[k]+(k+2 < r ? price[k+1] : 0.0));
+        }
+    }
+    return 1;
+}
+
+static int qp_convex_fit(PRIMALtask_t t, int sense, int budget)
+{
+    int n = t->numvar, nr = t->numcon, m = n-2, solved = 0;
+    if (n < 8 || nr < m || t->qt_n != n || budget < 4) return 0;
+    for (int j = 0; j < n; j++) if (t->bkx[j] != PRIMAL_BK_FR) return 0;
+    for (int i = 0; i < nr; i++) {
+        if (t->bkc[i] == PRIMAL_BK_FR) continue;
+        if (!((t->bkc[i] == PRIMAL_BK_LO && t->blc[i] == 0.0) ||
+              (t->bkc[i] == PRIMAL_BK_UP && t->buc[i] == 0.0))) return 0;
+    }
+    int *ids = malloc(((size_t)2*nr+2*(size_t)n)*sizeof(*ids));
+    double *work = calloc((size_t)9*n+2*(size_t)nr,sizeof(*work));
+    unsigned char *active = malloc((size_t)m*sizeof(*active));
+    if (!ids || !work || !active) goto done;
+    int *first = ids, *width = first+nr, *rows = width+nr, *knots = rows+n;
+    double *coef = work, *dual = coef+nr, *inv = dual+nr, *target = inv+n;
+    double *x = target+n, *u = x+n, *z = u+n, *price = z+n;
+    double *diag = price+n, *off = diag+n, *rhs = off+n;
+    memset(width,0,(size_t)nr*sizeof(*width));
+    for (int i = 0; i < m; i++) rows[i] = -1;
+    for (int k = 0; k < n; k++) {
+        int j = t->qt_j[k];
+        double d = sense*t->qt_v[k];
+        if (t->qt_i[k] != j || inv[j] != 0.0 || !(d > 0.0) || !isfinite(d)) goto done;
+        inv[j] = 1.0/d;
+        target[j] = -sense*t->c[j]*inv[j];
+        if (!(inv[j] > 0.0) || !isfinite(inv[j]) || !isfinite(target[j])) goto done;
+    }
+    for (int j = 0; j < n; j++) {
+        const Col *col = &t->cols[j];
+        for (int k = 0; k < col->nz; k++) {
+            int i = col->sub[k];
+            if (t->bkc[i] == PRIMAL_BK_FR) continue;
+            double a = col->val[k];
+            if (width[i] == 0) {
+                if (j >= m || rows[j] >= 0 ||
+                    !(t->bkc[i] == PRIMAL_BK_LO ? a > 0.0 : a < 0.0)) goto done;
+                rows[j] = i;
+                first[i] = j;
+                coef[i] = a;
+            } else if (width[i] >= 3 || j != first[i]+width[i] ||
+                       a != (width[i] == 1 ? -2.0*coef[i] : coef[i])) goto done;
+            width[i]++;
+        }
+    }
+    for (int i = 0; i < m; i++) if (rows[i] < 0 || width[rows[i]] != 3) goto done;
+    int seed = budget/2 < 60 ? budget/2 : 60;
+    qp_fit_seed(t,n,seed,target,inv,x,u,z);
+    for (int i = 0; i < m; i++) {
+        active[i] = u[i] > z[i];
+        if (!active[i]) u[i] = 0.0;
+    }
+    double tol = fmin(1e-9, fmin(t->tol_qo_pfeas,t->tol_qo_dfeas));
+    for (int it = seed; it < budget; it++) {
+        if (t->opt_deadline >= 0.0 && (double)clock() >= t->opt_deadline) break;
+        if (!qp_fit_face(n,active,target,inv,knots,x,price,diag,off,rhs)) break;
+        int leaving = -1;
+        double step = 1.0;
+        for (int i = 0; i < m; i++) if (active[i] && price[i] < -tol) {
+            double a = u[i]/(u[i]-price[i]);
+            if (a <= step) { step = a; leaving = i; }
+        }
+        if (leaving >= 0) {
+            for (int i = 0; i < m; i++) u[i] = fmax(0.0,u[i]+step*(price[i]-u[i]));
+            active[leaving] = 0;
+            u[leaving] = 0.0;
+            continue;
+        }
+        int entering = -1;
+        double violation = tol;
+        for (int i = 0; i < m; i++) {
+            double value = -qp_second_diff(x,i)*fabs(coef[rows[i]]);
+            if (!active[i] && value > violation) { violation = value; entering = i; }
+            u[i] = fmax(0.0,price[i]);
+        }
+        if (entering >= 0) {
+            active[entering] = 1;
+            continue;
+        }
+        /* All row bounds are zero and the variables are free, so the
+         * dual objective without the common offset is -x'Qx/2. */
+        double p = 0.0, half_q = 0.0, comp = 0.0;
+        for (int j = 0; j < n; j++) {
+            double q = 0.5*x[j]/inv[j];
+            p += x[j]*(sense*t->c[j]+q);
+            half_q += x[j]*q;
+        }
+        for (int i = 0; i < m; i++) {
+            comp = fmax(comp,fabs(u[i]*qp_second_diff(x,i)));
+            dual[rows[i]] = -u[i]/coef[rows[i]];
+        }
+        double gap_tol = fmin(1e-8,t->tol_qo_gap)*(1.0+fmax(fabs(p),fabs(half_q)));
+        if (!(fabs(p+half_q) <= gap_tol && comp <= gap_tol) || !isfinite(gap_tol)) break;
+        solved = qp_face_publish(t,sense,x,dual);
+        break;
+    }
+done:
+    free(ids); free(work); free(active);
+    return solved;
+}
+
 /* The ordinary QP path handles any unrecognized shape or failed certificate. */
 int qp_working_set(PRIMALtask_t t, int sense)
 {
@@ -1438,6 +1675,10 @@ int qp_working_set(PRIMALtask_t t, int sense)
         t->upper_obj_cut < 0.5*DBL_MAX || t->intpnt_max_cor >= 0) return 0;
     int limit = iter_cap(t->max_iter_intpnt);
     if (limit <= 1) return 0;
+    if (qp_convex_fit(t, sense, limit < 400 ? limit : 400)) {
+        tlog(t, "optimal solution found (convex regression working set)\n");
+        return 1;
+    }
     if (qp_absolute_epigraph(t, sense, limit < 128 ? limit : 128)) {
         tlog(t, "optimal solution found (absolute-value QP splitting)\n");
         return 1;

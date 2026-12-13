@@ -24359,8 +24359,140 @@ static void test_t356(void) {
     pend(&p);
 }
 
+static void t357_capture_fit(void *handle, const char *message) {
+    if (strstr(message, "convex regression working set")) *(int *)handle = 1;
+}
+
+static void test_t357(void) {
+    cur_name = "T357 convex regression reconstructs the original row prices";
+    enum { N = 8, M = N-2 };
+    const double expected[N] = {0,0,0,1,2,3,5,7};
+    const double price[M] = {1,0,0.5,2,0,3};
+    double c[N] = {0}, diagonal[N], optimum = 0.0;
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t,N);
+    PRIMAL_appendcons(t,M+1);
+    PRIMAL_putconbound(t,M,PRIMAL_BK_FR,0.0,0.0);
+    PRIMAL_putdouparam(t,PRIMAL_DPAR_OPTIMIZER_MAX_TIME,10.0);
+    for (int i = 0; i < M; i++) {
+        int row = M-1-i;
+        double a = i%2 ? -2.0 : 1.0;
+        PRIMAL_putconbound(t,row,a > 0.0 ? PRIMAL_BK_LO : PRIMAL_BK_UP,0.0,0.0);
+        PRIMAL_putarow(t,row,3,(int[]){i,i+1,i+2},(double[]){a,-2.0*a,a});
+        c[i] += price[i]; c[i+1] -= 2.0*price[i]; c[i+2] += price[i];
+    }
+    for (int j = 0; j < N; j++) {
+        diagonal[j] = 1.0+j%2;
+        c[j] -= diagonal[j]*expected[j];
+        PRIMAL_putvarbound(t,j,PRIMAL_BK_FR,0.0,0.0);
+        PRIMAL_putqobjij(t,j,j,diagonal[j]);
+        PRIMAL_putcj(t,j,c[j]);
+        optimum += expected[j]*(c[j]+0.5*diagonal[j]*expected[j]);
+    }
+    int route = 0;
+    PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&route,t357_capture_fit);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve");
+    check(route,"recognized the reordered and scaled second-difference rows");
+    double x[N] = {0}, y[M+1] = {0}, grad[N], po = NAN, d = NAN;
+    check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"original coordinates");
+    check_rc(PRIMAL_gety(t,PRIMAL_SOL_ITR,y),PRIMAL_RES_OK,"original row prices");
+    check_rc(PRIMAL_getprimalobj(t,PRIMAL_SOL_ITR,&po),PRIMAL_RES_OK,"primal objective");
+    check_rc(PRIMAL_getdualobj(t,PRIMAL_SOL_ITR,&d),PRIMAL_RES_OK,"dual objective");
+    check(fabs(po-optimum) <= 1e-8 && fabs(d-optimum) <= 1e-8,"known objective and gap");
+    for (int j = 0; j < N; j++) {
+        check(fabs(x[j]-expected[j]) <= 1e-8,"known coordinate");
+        grad[j] = c[j]+diagonal[j]*x[j];
+    }
+    for (int i = 0; i < M; i++) {
+        double a = i%2 ? -2.0 : 1.0, lambda = a*y[M-1-i];
+        double curvature = x[i]-2.0*x[i+1]+x[i+2];
+        check(curvature >= -1e-8 && lambda <= 0.0 && fabs(lambda*curvature) <= 1e-8,
+              "feasibility, sign and complementarity");
+        check(fabs(lambda+price[i]) <= 1e-8,"known normalized price");
+        grad[i] += lambda; grad[i+1] -= 2.0*lambda; grad[i+2] += lambda;
+    }
+    check(y[M] == 0.0,"free row price");
+    for (int j = 0; j < N; j++) check(fabs(grad[j]) <= 1e-8,"original stationarity");
+    pend(&p);
+}
+
+static int t358_draw(unsigned long *state, unsigned long range) {
+    *state = (1664525UL * (*state)+1013904223UL)&0xffffffffUL;
+    return (int)((*state>>16)%range);
+}
+
+static void test_t358(void) {
+    cur_name = "T358 sparse QP recovers from stagnation within the iteration budget";
+    enum { M = 12, N = 52 };
+    double A[M][N] = {{0}}, expected[N], expected_y[M], expected_z[N];
+    double q[N], b[M] = {0}, c[N], optimum = 0.0;
+    unsigned long state = 1;
+    for (int i = 0; i < M; i++) {
+        A[i][i] = 1.0;
+        for (int k = 0; k < 8; k++) {
+            int j = M+t358_draw(&state,N-M);
+            A[i][j] = 0.125*(t358_draw(&state,17)-8);
+        }
+    }
+    for (int j = 0; j < N; j++)
+        expected[j] = t358_draw(&state,4) ? 0.0 : 0.125*(1+t358_draw(&state,10));
+    for (int i = 0; i < M; i++) expected_y[i] = 0.125*(t358_draw(&state,17)-8);
+    for (int j = 0; j < N; j++)
+        expected_z[j] = expected[j] == 0.0 && t358_draw(&state,2) ?
+            0.125*(1+t358_draw(&state,32)) : 0.0;
+    for (int j = 0; j < N; j++)
+        q[j] = t358_draw(&state,4) ? 0.0 : ldexp(1.0,2*(t358_draw(&state,7)-3));
+    /* Choose c and b from an exact KKT point. Flat directions can give
+     * other minimizers, so check the objective and certificate. */
+    for (int j = 0; j < N; j++) {
+        c[j] = expected_z[j]-q[j]*expected[j];
+        for (int i = 0; i < M; i++) {
+            b[i] += A[i][j]*expected[j];
+            c[j] += A[i][j]*expected_y[i];
+        }
+        optimum += expected[j]*(c[j]+0.5*q[j]*expected[j]);
+    }
+    for (int i = 0; i < M; i++) if (b[i] < 0.0) {
+        b[i] = -b[i];
+        for (int j = 0; j < N; j++) A[i][j] = -A[i][j];
+    }
+    int ap[N+1], ai[M*N], qp[N+1], qi[N], nz = 0;
+    double av[M*N], x[N] = {0}, y[M] = {0}, z[N] = {0};
+    for (int j = 0; j < N; j++) {
+        ap[j] = nz;
+        qp[j] = qi[j] = j;
+        for (int i = 0; i < M; i++) if (A[i][j] != 0.0) {
+            ai[nz] = i;
+            av[nz++] = A[i][j];
+        }
+    }
+    ap[N] = nz;
+    qp[N] = N;
+    check(ipm_solve_qp_csc(ap,ai,av,qp,qi,q,M,N,b,c,1e-8,1e-8,1e-8,
+                           120,x,y,z,NULL,NULL) == 0,"augmented solve recovers");
+    double po = 0.0, d = 0.0;
+    for (int j = 0; j < N; j++) {
+        double g = q[j]*x[j]+c[j]-z[j];
+        for (int i = 0; i < M; i++) g -= A[i][j]*y[i];
+        check(x[j] >= 0.0 && z[j] >= 0.0 && fabs(g) <= 1e-8 && fabs(x[j]*z[j]) <= 1e-8,
+              "stationarity, sign and complementarity");
+        po += x[j]*(c[j]+0.5*q[j]*x[j]);
+        d -= 0.5*q[j]*x[j]*x[j];
+    }
+    for (int i = 0; i < M; i++) {
+        double r = -b[i];
+        for (int j = 0; j < N; j++) r += A[i][j]*x[j];
+        check(fabs(r) <= 1e-8,"primal equality");
+        d += b[i]*y[i];
+    }
+    check(fabs(po-optimum) <= 1e-8 && fabs(po-d) <= 1e-8,"verified objective and gap");
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t358();
+    test_t357();
     test_t356();
     test_t355();
     test_t354();

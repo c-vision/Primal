@@ -1785,6 +1785,8 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
     if (getenv("GMB_DBG"))
         fprintf(stderr, "spqp system n=%d m=%d direct=%d\n", n, m, direct.factor != NULL);
 
+    int coupled = 0, iterations = 0;
+restart:
     /* ---- starting point (Mehrotra LS, Theta = I) ---- */
     if (x0) { for (int j = 0; j < n; j++) if (x0[j] != x0[j]) { x0 = NULL; break; } }
     if (x0) {
@@ -1823,7 +1825,7 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
                                 tmpm, tmpn, dxA, y, 1) == 0;
         }
         if (!started) {
-            Kd = malloc((size_t)m * m * sizeof(*Kd));
+            if (!Kd) Kd = malloc((size_t)m * m * sizeof(*Kd));
             if (!Kd) { IPMQP_FREE(); return IPM_MEMORY; }
             for (int j = 0; j < n; j++) D[j] = 1.0;   /* theta = I */
             SpChol *L0 = NULL; double d0 = 1e-9;
@@ -1868,8 +1870,9 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
     }
 
     /* The exact complementarity diagonal also works on smaller systems
-     * where private bound elimination halves the primal dimension. */
-    int exact = direct.factor && (large || 2LL*direct.nbound == n);
+     * where private bound elimination halves the primal dimension.
+     * Use it in the coupled retry when the augmented factor is available. */
+    int exact = direct.factor && (large || coupled || 2LL*direct.nbound == n);
     double bnorm = 1.0, cnorm = 1.0;
     for (int i = 0; i < m; i++) { double a = fabs(b[i]); if (a > bnorm) bnorm = a; }
     for (int j = 0; j < n; j++) { double a = fabs(c[j]); if (a > cnorm) cnorm = a; }
@@ -1880,7 +1883,11 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
     double exact_shift = fmax(1e-12, 1e-9 / cnorm);
 
     int status = IPM_MAXITER, no_progress = 0;
-    for (int it = 0; it < max_iter; it++) {
+    int stagnant = 0;
+    double best = INFINITY;
+    for (; iterations < max_iter; ) {
+        int it = iterations++;
+
         if (primal_cb_iter_on) primal_cb_iter(90);
         if (ipm_past_deadline()) { status = IPM_MAXITER; break; }
         /* residuals */
@@ -1930,6 +1937,14 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
                 status = IPM_OPTIMAL;
                 break;
             }
+        }
+
+        /* Watch progress only while there is budget for a different
+         * trajectory. On success the initial trajectory is kept. */
+        if (!coupled && iterations >= 20 && max_iter-iterations > 40) {
+            double merit = fmax(feas_d, fmax(feas_p, gap));
+            if (merit < 0.75*best) { best = merit; stagnant = 0; }
+            else if (++stagnant == 28) break;
         }
 
         /* M = Q + D, D = (z+dd)/(x+dp) (Vanderbei) */
@@ -2088,9 +2103,18 @@ legacy:
             for (int j = 0; j < n; j++) { dxC[j] = dxA[j]; dzC[j] = dzA[j]; }
             for (int i = 0; i < m; i++) tmpm[i] = dyA[i];
         }
+        /* A common step cancels the Hessian term (ap-ad) Q dx in
+         * the updated dual residual. Keep the standard step on try one. */
+        if (coupled) ap = ad = fmin(ap, ad);
         if (ap <= 1e-13 && ad <= 1e-13) { if (++no_progress > 5) break; } else no_progress = 0;
         for (int j = 0; j < n; j++) { x[j] += ap*dxC[j]; z[j] += ad*dzC[j]; }
         for (int i = 0; i < m; i++) y[i] += ad*tmpm[i];
+    }
+    if (!coupled && (status == IPM_SINGULAR || status == IPM_MAXITER) &&
+        max_iter-iterations >= 24 && !ipm_past_deadline() && !g_obj_cut_hit) {
+        coupled = 1;
+        if (getenv("GMB_DBG")) fprintf(stderr, "spqp coupled retry at %d\n", iterations);
+        goto restart;
     }
     IPMQP_FREE();
 #undef IPMQP_FREE

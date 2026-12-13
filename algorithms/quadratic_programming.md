@@ -144,6 +144,16 @@ for $N$ live vertices. The work to update the graph depends on the
 cliques involved in each elimination. The symbolic
 factorization finds contiguous runs at the ends of columns so the numerical
 factorization can update these entries with sequential memory access.
+In the sparse iteration, separate primal and dual steps can inject an
+error into stationarity. If the two step sizes are $\alpha_p$ and
+$\alpha_d$, the next residual contains $(\alpha_p-\alpha_d)Q\Delta x$
+in addition to the decayed residual. If progress stalls or a Newton solve
+fails, PRIMAL can restart from the initial point with one common step
+size and the exact complementarity diagonal when the augmented factor
+is available. The restart shares the remaining iteration budget and the
+original deadline. Test T358 constructs a sparse QP with an exact KKT point
+and checks that the solver recovers within 120 iterations.
+
 The solver checks each direction in the regularized equations. It reuses the
 factor for one refinement with conventional regularization and up to five
 with exact complementarity. If a pivot fails with exact complementarity,
@@ -280,6 +290,43 @@ parallel to the row normal $(1,1)$ with multiplier 1. The constraint $x_1=3$
 is inactive. Analytic figure produced by
 [`figures/make_figures.c`](figures/make_figures.c) at `1f2ddee`, which checks the
 optimum, the objective and the multiplier against PRIMAL.*
+
+## Convex regression with second-difference constraints
+
+Let $t_j$ be observations and $w_j>0$ their weights. The fitted values
+$x$ at consecutive, equally spaced coordinates must have nondecreasing
+slopes. This leads to a diagonal QP with second-difference constraints.
+
+$$
+\min_x\ \frac12\sum_j w_j(x_j-t_j)^2,\qquad
+(Bx)_i=x_i-2x_{i+1}+x_{i+2}\ge 0.
+$$
+
+PRIMAL recognizes this shape from free variables, a positive diagonal
+Hessian, and one scaled second-difference inequality at each position.
+Its implementation in `qp_convex_fit` lets the original rows have either
+bound convention and any order. If $W$ denotes the diagonal matrix of
+weights, the dual Hessian $BW^{-1}B^	op$ has bandwidth two. A short
+predictor-corrector solve on the nonnegative dual variables estimates
+which inequalities will bind.
+
+On the estimated face, each inactive row identifies a knot. Between
+knots, zero second differences make $x$ linear, so its values are
+interpolated from the two adjacent knots. The weighted least-squares
+matrix for the knot values is tridiagonal because at most two knots
+affect any one observation. Once the primal fit is known, the interior
+gradient equations on each segment give a tridiagonal Dirichlet problem
+for the original row prices. For example, fitting $(0,1,0)$ with unit
+weights yields $(1/3,1/3,1/3)$ and a normalized lower-row price of $1/3$.
+The active row has zero curvature, and $x-t=B^	op(1/3)$.
+
+An inactive row with negative curvature enters the working set. If a
+price would have the wrong sign, a ratio test removes the first row
+whose multiplier reaches zero. Each banded Newton step and each face
+solve uses linear storage and work in the number of coordinates.
+PRIMAL rechecks the solution in the original task before publication.
+Test `T357` verifies the fit, objective, and row prices on a weighted
+example. [LISWET results](../BENCHMARKS.md#campagna-mittelmann-sui-138-qp)
 
 ## Quadratic objectives with absolute-value penalties
 
