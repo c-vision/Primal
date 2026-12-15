@@ -24489,8 +24489,124 @@ static void test_t358(void) {
     check(fabs(po-optimum) <= 1e-8 && fabs(po-d) <= 1e-8,"verified objective and gap");
 }
 
+static void test_t359(void) {
+    cur_name = "T359 convex regression with two fixed endpoints";
+    enum { N = 8, M = N-2 };
+    const double expected[N] = {9,6,4,3,2,2,2,2};
+    const double price[M] = {0,0,2,0,3,1};
+    double c[N] = {0}, objective = 0.0;
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t,N);
+    PRIMAL_appendcons(t,M);
+    for (int i = 0; i < M; i++) {
+        PRIMAL_putconbound(t,i,PRIMAL_BK_LO,0.0,0.0);
+        PRIMAL_putarow(t,i,3,(int[]){i,i+1,i+2},(double[]){1.0,-2.0,1.0});
+        c[i] += price[i]; c[i+1] -= 2.0*price[i]; c[i+2] += price[i];
+    }
+    c[M] += 1.0;
+    c[M+1] -= 1.0;
+    for (int j = 0; j < N; j++) {
+        c[j] -= expected[j];
+        PRIMAL_putvarbound(t,j,PRIMAL_BK_FR,0.0,0.0);
+        PRIMAL_putcj(t,j,c[j]);
+        PRIMAL_putqobjij(t,j,j,1.0);
+        objective += expected[j]*(c[j]+0.5*expected[j]);
+    }
+    PRIMAL_putvarbound(t,0,PRIMAL_BK_LO,8.0,0.0);
+    PRIMAL_putvarbound(t,M,PRIMAL_BK_FX,2.0,2.0);
+    PRIMAL_putvarbound(t,M+1,PRIMAL_BK_FX,2.0,2.0);
+    int route = 0;
+    PRIMAL_linkfunctotaskstream(t,PRIMAL_STREAM_LOG,&route,t357_capture_fit);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve");
+    check(route,"recognized the anchored fit");
+    double x[N] = {0}, y[M] = {0}, lo[N] = {0}, up[N] = {0};
+    double po = NAN, d = NAN, g[N];
+    check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"original coordinates");
+    check_rc(PRIMAL_gety(t,PRIMAL_SOL_ITR,y),PRIMAL_RES_OK,"original row prices");
+    check_rc(PRIMAL_getslx(t,PRIMAL_SOL_ITR,lo),PRIMAL_RES_OK,"original lower prices");
+    check_rc(PRIMAL_getsux(t,PRIMAL_SOL_ITR,up),PRIMAL_RES_OK,"original upper prices");
+    check_rc(PRIMAL_getprimalobj(t,PRIMAL_SOL_ITR,&po),PRIMAL_RES_OK,"primal objective");
+    check_rc(PRIMAL_getdualobj(t,PRIMAL_SOL_ITR,&d),PRIMAL_RES_OK,"dual objective");
+    check(fabs(po-objective) <= 1e-8 && fabs(d-objective) <= 1e-8,"known objective and gap");
+    for (int j = 0; j < N; j++) {
+        check(fabs(x[j]-expected[j]) <= 1e-8,"known coordinate");
+        g[j] = x[j]+c[j]+lo[j]+up[j];
+    }
+    for (int i = 0; i < M; i++) {
+        double curv = x[i]-2.0*x[i+1]+x[i+2];
+        check(curv >= -1e-8 && fabs(y[i]+price[i]) <= 1e-8 && fabs(y[i]*curv) <= 1e-8,
+              "true curvature, price and complementarity");
+        g[i] += y[i]; g[i+1] -= 2.0*y[i]; g[i+2] += y[i];
+    }
+    for (int j = 0; j < N; j++) check(fabs(g[j]) <= 1e-8,"original stationarity");
+    check(fabs(lo[0])+fabs(up[0]) <= 1e-8 && fabs(lo[M]+1.0) <= 1e-8 &&
+          fabs(up[M+1]-1.0) <= 1e-8,"inactive initial bound and endpoint prices");
+    pend(&p);
+}
+
+static void test_t360(void) {
+    cur_name = "T360 sparse QP stopping measures the equality in original units";
+    const int ap[] = {0,1,2}, ai[] = {0,0}, qi[] = {0,1};
+    const double a[] = {0.0625,0.0625}, q[] = {1.0,1.0};
+    const double b[] = {0.015625}, c[] = {-20.0,3.0};
+    const IpmQpRow row = {0.0625*1e-8, -1, 1};
+    double x[2] = {0}, y = 0.0, z[2] = {0};
+    check(ipm_solve_qp_csc_checked(ap,ai,a,ap,qi,q,1,2,b,c,
+                                   1e-8,1e-8,1e-8,50,x,&y,z,NULL,NULL,&row) == 0,
+          "scaled equality solve");
+    check(fabs(x[0]+x[1]-0.25) <= 1e-8 && fabs(x[1]) <= 1e-8,
+          "original equality and known optimum");
+    check(fabs(y+316.0) <= 1e-8 && fabs(z[1]-22.75) <= 1e-8 && fabs(z[0]) <= 1e-8,
+          "known prices");
+    check(fabs(x[0]*(c[0]+0.5*x[0])+x[1]*(c[1]+0.5*x[1])+4.96875) <= 1e-8,
+          "known objective");
+}
+
+static void test_t361(void) {
+    cur_name = "T361 fixed MPS preserves embedded blanks in QP names";
+    const char *path = "/tmp/mc_t361.mps";
+    FILE *f = fopen(path,"w");
+    check(f != NULL,"fixed-format fixture opens");
+    if (!f) return;
+    fputs("NAME          FIXSP\nROWS\n N  OBJ\n E  ROW A\nCOLUMNS\n",f);
+    fprintf(f,"    %-8s  %-8s  %12g\n","COL A","ROW A",1.0);
+    fprintf(f,"    %-8s  %-8s  %12g\n","COL B","ROW A",1.0);
+    fputs("RHS\n",f);
+    fprintf(f,"    %-8s  %-8s  %12g\n","RHS 1","ROW A",3.0);
+    fputs("BOUNDS\n",f);
+    fprintf(f," UP %-8s  %-8s  %12g\n","BND 1","COL A",4.0);
+    fputs("QUADOBJ\n",f);
+    fprintf(f,"    %-8s  %-8s  %12g\n","COL A","COL A",2.0);
+    fprintf(f,"    %-8s  %-8s  %12g\n","COL B","COL B",4.0);
+    fputs("ENDATA\n",f);
+    fclose(f);
+
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    check_rc(PRIMAL_readdata(t,path),PRIMAL_RES_OK,"read original names and coefficients");
+    remove(path);
+    int a = -1, b = -1, r = -1;
+    check_rc(PRIMAL_getidxvar(t,"COL A",&a),PRIMAL_RES_OK,"first variable with a blank");
+    check_rc(PRIMAL_getidxvar(t,"COL B",&b),PRIMAL_RES_OK,"second variable with a blank");
+    check_rc(PRIMAL_getidxcon(t,"ROW A",&r),PRIMAL_RES_OK,"row with a blank");
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve fixed-format QP");
+    double x[2] = {0}, y[2] = {0}, po = NAN, d = NAN;
+    check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"primal values");
+    check_rc(PRIMAL_gety(t,PRIMAL_SOL_ITR,y),PRIMAL_RES_OK,"row prices");
+    check_rc(PRIMAL_getprimalobj(t,PRIMAL_SOL_ITR,&po),PRIMAL_RES_OK,"primal objective");
+    check_rc(PRIMAL_getdualobj(t,PRIMAL_SOL_ITR,&d),PRIMAL_RES_OK,"dual objective");
+    check(a == 0 && b == 1 && r == 1 && fabs(x[0]-2.0) <= 1e-8 &&
+          fabs(x[1]-1.0) <= 1e-8 && fabs(y[1]+4.0) <= 1e-8,"known KKT point");
+    check(fabs(po-6.0) <= 1e-8 && fabs(d-6.0) <= 1e-8,"known objective and gap");
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t361();
+    test_t360();
+    test_t359();
     test_t358();
     test_t357();
     test_t356();

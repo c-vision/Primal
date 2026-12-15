@@ -1685,12 +1685,13 @@ static int qp_direct_solve(QpDirect *kkt, int n, int m, const int *Qp,
  * @example
  * // See ipm.c for CSC format description
  */
-int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
+int ipm_solve_qp_csc_checked(const int *Aptr, const int *Arow, const double *Aval,
                      const int *Qptr, const int *Qrow, const double *Qval,
                      int m, int n, const double *b, const double *c,
                      double tol_gap, double tol_pfeas, double tol_dfeas,
                      int max_iter, double *x, double *y, double *z,
-                     const double *x0, const double *y0)
+                     const double *x0, const double *y0,
+                     const IpmQpRow *original_rows)
 {
     if (n <= 0) return IPM_OPTIMAL;
     if (m <= 0) return IPM_MAXITER;
@@ -1933,6 +1934,14 @@ restart:
                     break;
                 }
             }
+            if (row_feasible && original_rows) for (int i = 0; i < m; i++) {
+                const IpmQpRow *row = &original_rows[i];
+                /* Remove the nonnegative slack before checking the
+                 * excess of a one-sided row in the original model. */
+                double excess = row->slack < 0 ? fabs(rp[i]) :
+                    row->sign*rp[i]-x[row->slack];
+                if (!(excess <= row->tol)) { row_feasible = 0; break; }
+            }
             if (row_feasible && (!exact || fabs(pobj-dobj) <= tol_gap * (1.0 + fabs(pobj)))) {
                 status = IPM_OPTIMAL;
                 break;
@@ -1959,6 +1968,10 @@ restart:
          * Newton step when the Hessian has flat directions. */
         if (feas_p <= tol_pfeas && gap <= tol_gap)
             delta = fmax(1e-12, fmin(delta, mu));
+        /* On a large stalled system the coupled retry can retain a
+         * stronger equality shift while it recovers a usable direction. */
+        if (coupled && exact && m > 3000)
+            delta = fmax(delta, 1e-8);
         double dp = exact ? 0.0 : delta * (1.0 + mx);
         double dd = exact ? 0.0 : delta * (1.0 + mz);
         for (int j = 0; j < n; j++) D[j] = (z[j] + dd) / (x[j] + dp);
@@ -2112,6 +2125,11 @@ legacy:
     }
     if (!coupled && (status == IPM_SINGULAR || status == IPM_MAXITER) &&
         max_iter-iterations >= 24 && !ipm_past_deadline() && !g_obj_cut_hit) {
+        /* Try the augmented factor on moderately sized sparse problems
+         * where the first pass formed the Schur complement. */
+        if (!direct.factor && !slack && (long long)n+m <= 2500 &&
+            nnzQ <= 16LL*n && nnzA <= 32LL*m)
+            qp_direct_init(&direct, n, m, Qptr, Qrow, diagpos, Aptr, rptr, ridx, rval, 0);
         coupled = 1;
         if (getenv("GMB_DBG")) fprintf(stderr, "spqp coupled retry at %d\n", iterations);
         goto restart;
@@ -2119,4 +2137,16 @@ legacy:
     IPMQP_FREE();
 #undef IPMQP_FREE
     return status;
+}
+
+int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
+                     const int *Qptr, const int *Qrow, const double *Qval,
+                     int m, int n, const double *b, const double *c,
+                     double tol_gap, double tol_pfeas, double tol_dfeas,
+                     int max_iter, double *x, double *y, double *z,
+                     const double *x0, const double *y0)
+{
+    return ipm_solve_qp_csc_checked(Aptr, Arow, Aval, Qptr, Qrow, Qval, m, n,
+                                   b, c, tol_gap, tol_pfeas, tol_dfeas,
+                                   max_iter, x, y, z, x0, y0, NULL);
 }

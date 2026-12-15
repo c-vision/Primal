@@ -103,6 +103,11 @@ linear costs, sparse constraint matrix, symmetric Hessian and all bounds.
 PRIMAL retains the objective's `N` row as a free row. The verification checks
 that extra rows are free and have zero dual price within tolerance.
 
+For QFORPLAN, run with `--fixed-mps` so HiGHS preserves the embedded
+blanks in its fixed-width row and column names. PRIMAL retries fixed
+columns when its free-format reader rejects such input. The verifier
+compares all coefficients and bounds on the original file.
+
 For each candidate optimum, the Python worker recomputes the original
 objective and KKT conditions with sparse matrix products. In the signed
 multipliers $y$ (rows) and $z$ (variable bounds), a positive multiplier acts

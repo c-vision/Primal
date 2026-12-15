@@ -1211,6 +1211,105 @@ fail:
     return rc;
 }
 
+/* The free-format lexer cannot keep embedded blanks in fixed-format names.
+ * Retry only on an empty task and a well-formed fixed-column file. */
+static int toks_load_mps_fixed(const char *filename, Toks *T)
+{
+    enum { HEADER, ROWS, PAIRS, BOUNDS, SINGLE } section = HEADER;
+    static const int row_fields[][2] = {{1,3},{4,12}};
+    static const int pair_fields[][2] = {{4,12},{14,22},{24,36},{39,47},{49,61}};
+    static const int bound_fields[][2] = {{1,3},{4,12},{14,22},{24,36}};
+    FILE *f = fopen(filename,"r");
+    if (!f) return 0;
+    int valid = 1, embedded = 0, end = 0, blank_set = 0;
+    char line[8192];
+    while (valid && fgets(line,sizeof(line),f)) {
+        T->curline++;
+        size_t len = strlen(line);
+        while (len && isspace((unsigned char)line[len-1])) line[--len] = 0;
+        if (len == 0 || line[0] == '*') continue;
+        if (!isspace((unsigned char)line[0])) {
+            int k = 0;
+            while (line[k] && !isspace((unsigned char)line[k])) k++;
+            toks_push(T,line,k);
+            const char *name = T->tok[T->n-1];
+            blank_set = teq(name,"RHS") || teq(name,"RANGES");
+            if (teq(name,"ROWS")) section = ROWS;
+            else if (teq(name,"COLUMNS") || teq(name,"RHS") || teq(name,"RANGES") ||
+                     teq(name,"QUADOBJ") || teq(name,"QMATRIX") ||
+                     teq(name,"QSECTION") || teq(name,"QCMATRIX")) section = PAIRS;
+            else if (teq(name,"BOUNDS")) section = BOUNDS;
+            else if (teq(name,"OBJSENSE") || teq(name,"OBJNAME")) section = SINGLE;
+            else if (teq(name,"NAME")) section = HEADER;
+            else if (teq(name,"ENDATA")) { end = 1; break; }
+            else { valid = 0; break; }
+            const char *arg = line+k;
+            while (isspace((unsigned char)*arg)) arg++;
+            if (*arg && section != HEADER) toks_push(T,arg,(int)strlen(arg));
+            continue;
+        }
+        if (section == SINGLE) {
+            const char *arg = line;
+            while (isspace((unsigned char)*arg)) arg++;
+            toks_push(T,arg,(int)strlen(arg));
+            continue;
+        }
+        if (section == HEADER) { valid = 0; break; }
+        if (len > 72) {
+            /* Columns 73–80 can hold a fixed-format sequence number. */
+            if (len > 80) { valid = 0; break; }
+            len = 72;
+        }
+        const int (*fields)[2] = section == ROWS ? row_fields :
+                                section == BOUNDS ? bound_fields : pair_fields;
+        int nfield = section == ROWS ? 2 : section == BOUNDS ? 4 : 5;
+        int prev = 0, present = 0, marker = 0;
+        for (int j = 0; j < nfield; j++) {
+            int first = fields[j][0], last = fields[j][1];
+            if (first > (int)len) first = (int)len;
+            if (last > (int)len) last = (int)len;
+            for (int k = prev; k < first; k++) if (line[k] != ' ') valid = 0;
+            prev = last;
+            while (first < last && line[first] == ' ') first++;
+            while (last > first && line[last-1] == ' ') last--;
+            if (first == last) continue;
+            present |= 1 << j;
+            if (section == PAIRS && j == 1 && last-first == 8 &&
+                strncmp(line+first,"'MARKER'",8) == 0) marker = 1;
+            int is_name = section == ROWS ? j == 1 :
+                          section == BOUNDS ? j == 1 || j == 2 :
+                          j == 0 || j == 1 || j == 3;
+            for (int k = first; k < last; k++) {
+                if (line[k] == '\t') valid = 0;
+                if (line[k] == ' ' && is_name) embedded = 1;
+            }
+            toks_push(T,line+first,last-first);
+        }
+        for (int k = prev; k < (int)len; k++) if (line[k] != ' ') valid = 0;
+        if (section == ROWS) valid &= present == 3;
+        else if (section == BOUNDS) valid &= (present & 5) == 5;
+        else if (marker) valid &= present == 11;
+        else valid &= (present & 6) == 6 && (blank_set || (present & 1)) &&
+                       ((present & 24) == 0 || (present & 24) == 24);
+    }
+    fclose(f);
+    return valid && embedded && end;
+}
+
+static PRIMALrescodee mps_read_file(PRIMALtask_t t, const char *filename)
+{
+    Toks T = {0};
+    if (!toks_load(filename,&T,0)) return PRIMAL_RES_ERR_FILE;
+    PRIMALrescodee rc = mps_read(t,&T);
+    toks_free(&T);
+    if (rc != PRIMAL_RES_ERR_FILE || t->numvar || t->numcon) return rc;
+
+    T = (Toks){0};
+    if (toks_load_mps_fixed(filename,&T)) rc = mps_read(t,&T);
+    toks_free(&T);
+    return rc;
+}
+
 /* ================= LP reader ================= */
 typedef struct {
     IArr sub; DArr val;
@@ -2293,7 +2392,7 @@ PRIMALrescodee primalio_write(PRIMALtask_t t, const char *filename) {
  *         PRIMAL_RES_ERR_ARG if task is not empty.
  *
  * @note Auto-detects format by extension. Reads entire file into memory
- *       before parsing. MPS/LP readers are free-format with full section support.
+ *       before parsing. MPS supports a fixed-column retry for embedded blanks. LP uses free format.
  *       CBF reader handles conic/SDP sections including CHANGE section.
  *
  * @example
@@ -2334,10 +2433,10 @@ PRIMALrescodee primalio_read(PRIMALtask_t t, const char *filename) {
         free(buf);
         return rc;
     }
+    if (!has_ext(filename, ".lp")) return mps_read_file(t, filename);
     Toks T = {0};
-    int islp = has_ext(filename, ".lp");
-    if (!toks_load(filename, &T, islp)) return PRIMAL_RES_ERR_FILE;
-    PRIMALrescodee rc = islp ? lp_read(t, &T) : mps_read(t, &T);
+    if (!toks_load(filename, &T, 1)) return PRIMAL_RES_ERR_FILE;
+    PRIMALrescodee rc = lp_read(t, &T);
     toks_free(&T);
     return rc;
 }
@@ -2379,11 +2478,13 @@ PRIMALrescodee primalio_read_format(PRIMALtask_t t, const char *filename, int fo
         fclose(f);
         return rc;
     }
-    if (format == PRIMAL_DATA_FORMAT_MPS || format == PRIMAL_DATA_FORMAT_LP ||
-        format == PRIMAL_DATA_FORMAT_FREE_MPS) {
+    if (format == PRIMAL_DATA_FORMAT_MPS)
+        return mps_read_file(t, filename);
+    if (format == PRIMAL_DATA_FORMAT_LP || format == PRIMAL_DATA_FORMAT_FREE_MPS) {
         Toks T = {0};
-        if (!toks_load(filename, &T, format == PRIMAL_DATA_FORMAT_LP)) return PRIMAL_RES_ERR_FILE;
-        PRIMALrescodee rc = (format == PRIMAL_DATA_FORMAT_LP) ? lp_read(t, &T) : mps_read(t, &T);
+        int islp = format == PRIMAL_DATA_FORMAT_LP;
+        if (!toks_load(filename, &T, islp)) return PRIMAL_RES_ERR_FILE;
+        PRIMALrescodee rc = islp ? lp_read(t, &T) : mps_read(t, &T);
         toks_free(&T);
         return rc;
     }

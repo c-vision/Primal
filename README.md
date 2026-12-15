@@ -143,7 +143,8 @@ make
 ./out/primal diet.lp
 ```
 
-It reads MPS, CPLEX LP, OPF and CBF files (detected automatically); run
+It detects MPS, CPLEX LP, OPF and CBF files automatically. For MPS files
+with embedded blanks in names, the reader can retry using fixed columns. Run
 `./out/primal --help` for the options. Ready-to-run inputs for every problem
 class are in [`examples/lp/`](examples/lp/README.md).
 
@@ -428,11 +429,11 @@ CONT-300 and EXDATA report medians of three verified Primal runs.
 
 #### Mittelmann QP corpus
 
-The 2026-12-11 campaign and 2026-12-13 follow-up cover all 138 original
-Maros–Mészáros QPS files. Primal verifies **106** optima and HiGHS verifies
-**30** at `1e-8`. The latest follow-up recovered 17 Primal optima. All
-12 LISWET instances now pass, with median solve times of 16.78–54.20 ms.
-The table lists the **24** cases where both solvers passed the original
+The campaign and follow-ups through 2026-12-15 cover all 138 original
+Maros–Mészáros QPS files. Primal verifies **118** optima and HiGHS verifies
+**30** at `1e-8`. The latest follow-up recovered 12 Primal optima,
+including YAO with fixed endpoints and QFORPLAN with embedded blanks
+in its fixed-column MPS names. The table lists the **24** cases where both solvers passed the original
 KKT checks and Primal was faster in each of three alternating runs.
 [All 138 results and protocol](BENCHMARKS.md#campagna-mittelmann-sui-138-qp)
 

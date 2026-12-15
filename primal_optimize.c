@@ -26,6 +26,29 @@
  * when GMB_DBG is set, so the binary is untouched otherwise. */
 clock_t g_phase_t0;
 
+static IpmQpRow *qp_original_rows(PRIMALtask_t t, const StdForm *sf,
+                                  const double *rs, const double *ds,
+                                  const double *tight_upper)
+{
+    IpmQpRow *rows = malloc((size_t)sf->m*sizeof(*rows));
+    if (!rows) return NULL;
+    for (int r = 0; r < sf->m; r++) {
+        const SfrRow *sr = &sf->rows[r];
+        int i = sr->orig;
+        double scale;
+        if (sr->kind == SFRK_VARUB) scale = (1.0+fabs(tight_upper[i]))/ds[i];
+        else {
+            double bound = sr->kind == SFRK_UP ? t->buc[i] : t->blc[i];
+            scale = (1.0+fabs(bound))*rs[i];
+        }
+        rows[r] = (IpmQpRow){t->tol_qo_pfeas*scale, -1,
+                            (sr->kind == SFRK_LO ? -1 : 1)*(int)sr->sigma};
+    }
+    for (int j = 0; j < sf->n; j++)
+        if (sf->cols[j].kind == SFCK_SLACK) rows[sf->cols[j].idx].slack = j;
+    return rows;
+}
+
 /* After recovering z from stationarity, roundoff prices on inactive bounds
  * can accumulate in the original objective even when each price is tiny.
  * Recheck the gap before publishing a version with those prices set to zero.
@@ -410,14 +433,18 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         free(xred); free(yred); free(zred);
         presolve_free(pre);
     } else {
-        if (t->num_threads > 1 && (method == 0 || method == 1))
+        IpmQpRow *rows = NULL;
+        if (hasQ && sf->m > 0) rows = qp_original_rows(t, sf, rs, ds, bt_ux);
+        if (hasQ && sf->m > 0 && !rows) status = STD_MEMORY;
+        else if (t->num_threads > 1 && (method == 0 || method == 1))
             status = solve_std_conc(sf->Aptr, sf->Arow, sf->Aval, sf->Qptr, sf->Qrow, sf->Qval,
                                     sf->m, sf->n, sf->b, sf->c, t,
-                                    xt, ystd, zst, x0, y0, own_y, own_x);
+                                    xt, ystd, zst, x0, y0, own_y, own_x, rows);
         else
-            status = solve_std_routed(sf->Aptr, sf->Arow, sf->Aval, sf->Qptr, sf->Qrow, sf->Qval,
+            status = solve_std_routed_checked(sf->Aptr, sf->Arow, sf->Aval, sf->Qptr, sf->Qrow, sf->Qval,
                                       sf->m, sf->n, sf->b, sf->c, t,
-                                      xt, ystd, zst, x0, y0, method, own_y, own_x);
+                                      xt, ystd, zst, x0, y0, method, own_y, own_x, rows);
+        free(rows);
         if (status != STD_OPT && status != STD_MEMORY) {
             const double *cy = ray_candidate(own_y, ystd, sf->m);
             const double *cx = ray_candidate(own_x, xt, sf->n);

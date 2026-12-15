@@ -219,11 +219,11 @@ Un tempo preceduto da ≈ viene da una sola prova di copertura.
 
 | Esito | Primal | HiGHS |
 |---|---:|---:|
-| Ottimo verificato | 106 | 30 |
-| KKT fuori tolleranza | 12 | 72 |
-| Limite iterazioni | 15 | 0 |
+| Ottimo verificato | 118 | 30 |
+| KKT fuori tolleranza | 5 | 73 |
+| Limite iterazioni | 11 | 0 |
 | Limite 60 s | 0 | 14 |
-| Lettura | 4 | 4 |
+| Lettura | 3 | 3 |
 | Modello diverso | 1 | 1 |
 | Limite RSS | 0 | 0 |
 | Errore solver | 0 | 17 |
@@ -252,8 +252,20 @@ tutti i 12 `LISWET`, con mediane del solo solve tra 16,78 e 54,20 ms. Il
 massimo errore KKT della famiglia è `4.16e-10`. Si aggiungono
 `POWELL20`, `QFFFFF80`, `QGROW15`, `QGROW22`, `QISRAEL`, `QPCBOEI2`,
 `QSC205` e `QSCSD8`. `QSCFXM2` restituisce un punto candidato con
-errore primale `3.03e-4`. Restano 32 istanze senza ottimo verificato.
-La colonna HiGHS mantiene i risultati della campagna di riferimento.
+errore primale `3.03e-4`. Quel giro lasciava 32 istanze aperte.
+
+Il **2026-12-15** Primal verifica altri **12 ottimi a `1e-8`** in tre
+prove sul QPS originale. Tra i limiti di iterazione recupera `QGROW7`,
+`QPCSTAIR`, `QSCRS8`, `QSIERRA`, `STADAT2` e `YAO`. Il
+controllo della fattibilità nelle unità originali recupera `PRIMALC2`,
+`QADLITTL`, `QBANDM`, `QSCTAP1` e `QSHARE1B`. `QGFRDXPN` e
+`QSCFXM2` si arrestano senza un ottimo verificato. `YAO` richiede
+6,13 ms di mediana. Il nuovo lettore fisso recupera `QFORPLAN`
+in 80,68 ms di mediana dopo il confronto esatto di coefficienti e bound.
+HiGHS in formato fisso restituisce un candidato con errore KKT `6.47e-7`
+su `QFORPLAN`. Le altre misure HiGHS provengono dalla campagna di riferimento.
+Restano 20 istanze senza ottimo Primal verificato.
+[Protocollo di verifica](docs/mittelmann.md#what-the-verifier-checks)
 [Regressione convessa e ripartenza IPM](algorithms/quadratic_programming.md#convex-regression-with-second-difference-constraints)
 
 ### Esiti delle 138 istanze
@@ -333,13 +345,13 @@ La colonna HiGHS mantiene i risultati della campagna di riferimento.
 | `PRIMAL3` | Ottimo verificato | Ottimo verificato | `1.50e-14` | `7.29e-09` | **1.2917** | 75.892 |
 | `PRIMAL4` | Ottimo verificato | KKT fuori tolleranza | `9.69e-15` | `5.09e-08` | ≈0.40463 | — |
 | `PRIMALC1` | Ottimo verificato | KKT fuori tolleranza | `7.78e-10` | `1.73e-03` | ≈0.82287 | — |
-| `PRIMALC2` | KKT fuori tolleranza | KKT fuori tolleranza | `1.29e-07` | `6.29e-04` | — | — |
+| `PRIMALC2` | Ottimo verificato | KKT fuori tolleranza | `3.08e-10` | `6.29e-04` | 0.622 | — |
 | `PRIMALC5` | Ottimo verificato | KKT fuori tolleranza | `1.74e-10` | `4.94e-05` | ≈0.86983 | — |
 | `PRIMALC8` | Ottimo verificato | KKT fuori tolleranza | `1.21e-11` | `5.99e-03` | ≈1.0118 | — |
 | `Q25FV47` | Ottimo verificato | Limite 60 s | `5.11e-11` | — | ≈56161 | — |
-| `QADLITTL` | KKT fuori tolleranza | KKT fuori tolleranza | `2.94e-08` | `4.99e-08` | — | — |
+| `QADLITTL` | Ottimo verificato | KKT fuori tolleranza | `9.53e-10` | `4.99e-08` | 0.372 | — |
 | `QAFIRO` | Ottimo verificato | KKT fuori tolleranza | `1.84e-09` | `4.70e-05` | ≈0.16437 | — |
-| `QBANDM` | KKT fuori tolleranza | KKT fuori tolleranza | `5.26e-08` | `6.75e-06` | — | — |
+| `QBANDM` | Ottimo verificato | KKT fuori tolleranza | `3.70e-09` | `6.75e-06` | 3.928 | — |
 | `QBEACONF` | Limite iterazioni | KKT fuori tolleranza | — | `1.98e-05` | — | — |
 | `QBORE3D` | Ottimo verificato | KKT fuori tolleranza | `1.69e-09` | `7.25e-03` | ≈3.5146 | — |
 | `QBRANDY` | Ottimo verificato | KKT fuori tolleranza | `3.60e-09` | `5.75e-05` | ≈12.62 | — |
@@ -347,16 +359,16 @@ La colonna HiGHS mantiene i risultati della campagna di riferimento.
 | `QE226` | Limite iterazioni | Errore solver | — | — | — | — |
 | `QETAMACR` | Ottimo verificato | KKT fuori tolleranza | `3.45e-12` | `3.44e-08` | 13.770 | — |
 | `QFFFFF80` | Ottimo verificato | KKT fuori tolleranza | `4.53e-09` | `1.40e-02` | 52.452 | — |
-| `QFORPLAN` | Lettura | Lettura | — | — | — | — |
-| `QGFRDXPN` | KKT fuori tolleranza | KKT fuori tolleranza | `8.43e-06` | `4.36e-08` | — | — |
+| `QFORPLAN` | Ottimo verificato | KKT fuori tolleranza | `5.55e-09` | `6.47e-07` | 80.681 | — |
+| `QGFRDXPN` | Limite iterazioni | KKT fuori tolleranza | — | `4.36e-08` | — | — |
 | `QGROW15` | Ottimo verificato | Errore solver | `6.19e-09` | — | 23.876 | — |
 | `QGROW22` | Ottimo verificato | Errore solver | `4.37e-09` | — | 39.964 | — |
-| `QGROW7` | Limite iterazioni | Errore solver | — | — | — | — |
+| `QGROW7` | Ottimo verificato | Errore solver | `2.31e-09` | — | 39.172 | — |
 | `QISRAEL` | Ottimo verificato | KKT fuori tolleranza | `1.06e-10` | `1.50e-06` | 9.641 | — |
 | `QPCBLEND` | Ottimo verificato | Ottimo verificato | `4.34e-09` | `2.88e-10` | **1.0353** | 1.5437 |
 | `QPCBOEI1` | Ottimo verificato | KKT fuori tolleranza | `1.78e-11` | `2.78e-08` | ≈5.9948 | — |
 | `QPCBOEI2` | Ottimo verificato | KKT fuori tolleranza | `2.55e-09` | `4.40e-08` | 3.520 | — |
-| `QPCSTAIR` | Limite iterazioni | Limite 60 s | — | — | — | — |
+| `QPCSTAIR` | Ottimo verificato | Limite 60 s | `1.88e-09` | — | 84.051 | — |
 | `QPILOTNO` | Limite iterazioni | Errore solver | — | — | — | — |
 | `QPTEST` | Ottimo verificato | KKT fuori tolleranza | `1.61e-12` | `1.50e-08` | ≈0.043791 | — |
 | `QRECIPE` | Limite iterazioni | KKT fuori tolleranza | — | `4.84e-06` | — | — |
@@ -364,18 +376,18 @@ La colonna HiGHS mantiene i risultati della campagna di riferimento.
 | `QSCAGR25` | Ottimo verificato | Errore solver | `2.33e-10` | — | ≈24.931 | — |
 | `QSCAGR7` | KKT fuori tolleranza | KKT fuori tolleranza | `2.58e-05` | `6.36e-07` | — | — |
 | `QSCFXM1` | KKT fuori tolleranza | KKT fuori tolleranza | `4.44e-06` | `3.64e-06` | — | — |
-| `QSCFXM2` | KKT fuori tolleranza | KKT fuori tolleranza | `3.03e-04` | `4.13e-06` | — | — |
+| `QSCFXM2` | Limite iterazioni | KKT fuori tolleranza | — | `4.13e-06` | — | — |
 | `QSCFXM3` | Limite iterazioni | KKT fuori tolleranza | — | `5.47e-06` | — | — |
 | `QSCORPIO` | Ottimo verificato | Ottimo verificato | `3.30e-09` | `2.89e-09` | **0.86692** | 1.95 |
-| `QSCRS8` | Limite iterazioni | KKT fuori tolleranza | — | `2.50e-05` | — | — |
+| `QSCRS8` | Ottimo verificato | KKT fuori tolleranza | `7.96e-09` | `2.50e-05` | 81.449 | — |
 | `QSCSD1` | Ottimo verificato | KKT fuori tolleranza | `6.59e-09` | `1.30e-08` | ≈2.489 | — |
 | `QSCSD6` | KKT fuori tolleranza | KKT fuori tolleranza | `2.38e-08` | `2.99e-08` | — | — |
 | `QSCSD8` | Ottimo verificato | Limite 60 s | `3.37e-09` | — | 100.171 | — |
-| `QSCTAP1` | KKT fuori tolleranza | KKT fuori tolleranza | `6.36e-08` | `2.52e-08` | — | — |
+| `QSCTAP1` | Ottimo verificato | KKT fuori tolleranza | `8.00e-10` | `2.52e-08` | 1.357 | — |
 | `QSCTAP2` | Ottimo verificato | Errore solver | `1.60e-11` | — | ≈9.4032 | — |
 | `QSCTAP3` | Ottimo verificato | Errore solver | `5.31e-13` | — | ≈9.1156 | — |
 | `QSEBA` | Ottimo verificato | KKT fuori tolleranza | `1.80e-09` | `3.91e-07` | ≈49.548 | — |
-| `QSHARE1B` | KKT fuori tolleranza | Errore solver | `2.95e-08` | — | — | — |
+| `QSHARE1B` | Ottimo verificato | Errore solver | `6.22e-09` | — | 3.539 | — |
 | `QSHARE2B` | KKT fuori tolleranza | KKT fuori tolleranza | `3.03e-04` | `7.72e-08` | — | — |
 | `QSHELL` | Ottimo verificato | KKT fuori tolleranza | `3.09e-11` | `1.02e-08` | 30.342 | — |
 | `QSHIP04L` | Ottimo verificato | Ottimo verificato | `1.34e-11` | `9.67e-10` | **27.767** | 35.980 |
@@ -384,19 +396,19 @@ La colonna HiGHS mantiene i risultati della campagna di riferimento.
 | `QSHIP08S` | Ottimo verificato | Ottimo verificato | `1.31e-10` | `5.12e-10` | **25.375** | 49.065 |
 | `QSHIP12L` | Ottimo verificato | Ottimo verificato | `8.11e-10` | `1.40e-09` | 21723 | **174.53** |
 | `QSHIP12S` | Ottimo verificato | Ottimo verificato | `3.75e-12` | `1.57e-09` | **25.804** | 62.368 |
-| `QSIERRA` | Limite iterazioni | Errore solver | — | — | — | — |
+| `QSIERRA` | Ottimo verificato | Errore solver | `4.08e-10` | — | 108.125 | — |
 | `QSTAIR` | Limite iterazioni | Errore solver | — | — | — | — |
 | `QSTANDAT` | Ottimo verificato | KKT fuori tolleranza | `1.19e-12` | `1.61e-05` | ≈16.419 | — |
 | `S268` | Ottimo verificato | Ottimo verificato | `2.60e-10` | `2.14e-10` | ≈0.053666 | ≈0.32175 |
 | `STADAT1` | Limite iterazioni | KKT fuori tolleranza | — | `1.00e+00` | — | — |
-| `STADAT2` | Limite iterazioni | KKT fuori tolleranza | — | `1.79e-04` | — | — |
+| `STADAT2` | Ottimo verificato | KKT fuori tolleranza | `7.47e-09` | `1.79e-04` | 1618.210 | — |
 | `STADAT3` | Limite iterazioni | Errore solver | — | — | — | — |
 | `STCQP1` | Ottimo verificato | Ottimo verificato | `3.09e-10` | `1.66e-09` | **28.977** | 25972 |
 | `STCQP2` | KKT fuori tolleranza | KKT fuori tolleranza | `8.06e-08` | `1.33e-08` | — | — |
 | `TAME` | Ottimo verificato | KKT fuori tolleranza | `6.99e-12` | `5.00e-08` | ≈0.031292 | — |
 | `UBH1` | Ottimo verificato | Limite 60 s | `1.15e-10` | — | 44.043 | — |
 | `VALUES` | Ottimo verificato | KKT fuori tolleranza | `1.34e-12` | `4.28e-08` | ≈36.031 | — |
-| `YAO` | Limite iterazioni | KKT fuori tolleranza | — | `1.97e-07` | — | — |
+| `YAO` | Ottimo verificato | KKT fuori tolleranza | `1.54e-13` | `1.97e-07` | 6.130 | — |
 | `ZECEVIC2` | Ottimo verificato | KKT fuori tolleranza | `4.82e-13` | `6.10e-08` | ≈0.060833 | — |
 
 ## 1. Come si esegue

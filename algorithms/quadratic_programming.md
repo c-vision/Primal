@@ -150,9 +150,23 @@ $\alpha_d$, the next residual contains $(\alpha_p-\alpha_d)Q\Delta x$
 in addition to the decayed residual. If progress stalls or a Newton solve
 fails, PRIMAL can restart from the initial point with one common step
 size and the exact complementarity diagonal when the augmented factor
-is available. The restart shares the remaining iteration budget and the
-original deadline. Test T358 constructs a sparse QP with an exact KKT point
-and checks that the solver recovers within 120 iterations.
+is available. On the retry, moderately sized sparse systems can use the
+augmented factor after a first attempt with the Schur complement. Large
+augmented systems can keep an equality shift of at least $10^{-8}$ on
+the retry. The same stopping tolerances, remaining iteration budget,
+and original deadline apply. Test T358 constructs a sparse QP with a
+known KKT point and checks recovery within 120 iterations.
+
+The sparse IPM also checks primal row feasibility in the units of the
+original model. For an inequality it removes the slack contribution
+from the standard-form residual and looks only at the excess on the
+constrained side. For an equality it checks the absolute residual.
+The stopping threshold in scaled row units is the requested primal
+tolerance times the original row scale and $1+|b_i|$, where $b_i$ is
+the original bound. This check accounts for both equilibration and
+the changes to the right-hand side from variable shifts. Test T360
+checks a scaled equality whose original residual exceeded the tolerance
+at the earlier stopping point.
 
 The solver checks each direction in the regularized equations. It reuses the
 factor for one refinement with conventional regularization and up to five
@@ -302,8 +316,9 @@ $$
 (Bx)_i=x_i-2x_{i+1}+x_{i+2}\ge 0.
 $$
 
-PRIMAL recognizes this shape from free variables, a positive diagonal
-Hessian, and one scaled second-difference inequality at each position.
+PRIMAL recognizes this shape from a positive diagonal Hessian, one
+scaled second-difference inequality at each position, and free
+coordinates or two fixed final coordinates.
 Its implementation in `qp_convex_fit` lets the original rows have either
 bound convention and any order. If $W$ denotes the diagonal matrix of
 weights, the dual Hessian $BW^{-1}B^	op$ has bandwidth two. A short
@@ -319,6 +334,14 @@ gradient equations on each segment give a tridiagonal Dirichlet problem
 for the original row prices. For example, fitting $(0,1,0)$ with unit
 weights yields $(1/3,1/3,1/3)$ and a normalized lower-row price of $1/3$.
 The active row has zero curvature, and $x-t=B^	op(1/3)$.
+
+Two fixed final values set the slope and intercept of the final active
+segment. The previous knots are fitted with that segment's left endpoint
+held fixed. Stationarity at the junction gives the first row price of
+the fixed segment, and the remaining prices follow by the second-difference
+recurrence. The solver checks any initial lower bound against the fitted
+point and uses the general QP route if that bound needs to change the
+fit. Test T359 checks the final coordinates and their bound prices.
 
 An inactive row with negative curvature enters the working set. If a
 price would have the wrong sign, a ratio test removes the first row

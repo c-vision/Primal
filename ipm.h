@@ -71,4 +71,21 @@ int ipm_solve_qp_csc(const int *Aptr, const int *Arow, const double *Aval,
                      double *x /*n*/, double *y /*m*/, double *z /*n*/,
                      const double *x0 /*nullable*/, const double *y0 /*nullable*/);
 
+/* Check the original feasibility of each standard-form row before accepting
+ * a QP iterate. tol is the original bound tolerance in scaled row units.
+ * slack is -1 for an equality. sign maps a signed residual to an excess. */
+typedef struct {
+    double tol;
+    int slack, sign;
+} IpmQpRow;
+int ipm_solve_qp_csc_checked(const int *Aptr, const int *Arow, const double *Aval,
+                     const int *Qptr, const int *Qrow, const double *Qval,
+                     int m, int n,
+                     const double *b, const double *c,
+                     double tol_gap, double tol_pfeas, double tol_dfeas,
+                     int max_iter,
+                     double *x /*n*/, double *y /*m*/, double *z /*n*/,
+                     const double *x0 /*nullable*/, const double *y0 /*nullable*/,
+                     const IpmQpRow *original_rows);
+
 #endif /* IPM_H */

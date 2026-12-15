@@ -1510,12 +1510,13 @@ static void qp_fit_seed(PRIMALtask_t t, int n, int budget, const double *target,
  * force a straight line. The weighted fit at the knots is tridiagonal. */
 static int qp_fit_face(int n, const unsigned char *active, const double *target,
                        const double *inv, int *knots, double *x, double *price,
-                       double *diag, double *off, double *rhs)
+                       double *diag, double *off, double *rhs, int anchored)
 {
     int count = 0;
     knots[count++] = 0;
     for (int i = 0; i < n-2; i++) if (!active[i]) knots[count++] = i+1;
-    knots[count++] = n-1;
+    if (!anchored) knots[count++] = n-1;
+    int last = knots[count-1];
     memset(diag,0,(size_t)count*sizeof(*diag));
     memset(off,0,(size_t)count*sizeof(*off));
     memset(rhs,0,(size_t)count*sizeof(*rhs));
@@ -1528,8 +1529,23 @@ static int qp_fit_face(int n, const unsigned char *active, const double *target,
             rhs[j] += a*wt; rhs[j+1] += b*wt;
         }
     }
-    diag[count-1] += 1.0/inv[n-1];
-    rhs[count-1] += target[n-1]/inv[n-1];
+    if (anchored) {
+        /* Two fixed final coordinates determine the whole last segment. */
+        double slope = target[n-1]-target[n-2];
+        double value = last == n-2 ? target[last] : target[n-1]-(n-1-last)*slope;
+        if (count > 1) {
+            rhs[count-2] -= off[count-2]*value;
+            off[count-2] = 0.0;
+        }
+        diag[count-1] = 1.0;
+        rhs[count-1] = value;
+        for (int j = last; j < n-2; j++) x[j] = target[n-1]-(n-1-j)*slope;
+        x[n-2] = target[n-2];
+        x[n-1] = target[n-1];
+    } else {
+        diag[count-1] += 1.0/inv[n-1];
+        rhs[count-1] += target[n-1]/inv[n-1];
+    }
     for (int i = 0; i < count; i++) {
         if (!(diag[i] > 0.0) || !isfinite(diag[i])) return 0;
         if (i+1 < count) {
@@ -1542,7 +1558,7 @@ static int qp_fit_face(int n, const unsigned char *active, const double *target,
         rhs[i] = (rhs[i]-(i+1 < count ? off[i]*rhs[i+1] : 0.0))/diag[i];
 
     memset(price,0,(size_t)(n-2)*sizeof(*price));
-    x[n-1] = rhs[count-1];
+    x[last] = rhs[count-1];
     for (int j = 0; j+1 < count; j++) {
         int l = knots[j], r = knots[j+1];
         for (int k = l; k < r; k++) {
@@ -1561,6 +1577,19 @@ static int qp_fit_face(int n, const unsigned char *active, const double *target,
             price[k] = f*(price[k]+(k+2 < r ? price[k+1] : 0.0));
         }
     }
+    if (anchored && last < n-2) {
+        /* At the last free knot the preceding interval contributes
+         * price[last-2]. Integrate stationarity up to the fixed endpoints. */
+        long double slope = (x[last]-target[last])/inv[last];
+        if (last >= 2) slope -= price[last-2];
+        long double value = slope;
+        price[last] = (double)value;
+        for (int j = last+1; j < n-2; j++) {
+            slope += (x[j]-target[j])/inv[j];
+            value += slope;
+            price[j] = (double)value;
+        }
+    }
     return 1;
 }
 
@@ -1568,7 +1597,13 @@ static int qp_convex_fit(PRIMALtask_t t, int sense, int budget)
 {
     int n = t->numvar, nr = t->numcon, m = n-2, solved = 0;
     if (n < 8 || nr < m || t->qt_n != n || budget < 4) return 0;
-    for (int j = 0; j < n; j++) if (t->bkx[j] != PRIMAL_BK_FR) return 0;
+    int anchored = t->bkx[m] == PRIMAL_BK_FX && t->bkx[m+1] == PRIMAL_BK_FX;
+    for (int j = 0; j < (anchored ? m : n); j++) {
+        if (t->bkx[j] == PRIMAL_BK_FR) continue;
+        /* A left lower bound can only pass the final check if the fit
+         * without that bound also satisfies it. */
+        if (!(anchored && j == 0 && t->bkx[j] == PRIMAL_BK_LO)) return 0;
+    }
     for (int i = 0; i < nr; i++) {
         if (t->bkc[i] == PRIMAL_BK_FR) continue;
         if (!((t->bkc[i] == PRIMAL_BK_LO && t->blc[i] == 0.0) ||
@@ -1611,7 +1646,15 @@ static int qp_convex_fit(PRIMALtask_t t, int sense, int budget)
     }
     for (int i = 0; i < m; i++) if (rows[i] < 0 || width[rows[i]] != 3) goto done;
     int seed = budget/2 < 60 ? budget/2 : 60;
-    qp_fit_seed(t,n,seed,target,inv,x,u,z);
+    const double *seed_inv = inv;
+    if (anchored) {
+        memcpy(diag,inv,(size_t)n*sizeof(*diag));
+        diag[m] = diag[m+1] = 0.0;
+        target[m] = t->blx[m];
+        target[m+1] = t->blx[m+1];
+        seed_inv = diag;
+    }
+    qp_fit_seed(t,n,seed,target,seed_inv,x,u,z);
     for (int i = 0; i < m; i++) {
         active[i] = u[i] > z[i];
         if (!active[i]) u[i] = 0.0;
@@ -1619,7 +1662,7 @@ static int qp_convex_fit(PRIMALtask_t t, int sense, int budget)
     double tol = fmin(1e-9, fmin(t->tol_qo_pfeas,t->tol_qo_dfeas));
     for (int it = seed; it < budget; it++) {
         if (t->opt_deadline >= 0.0 && (double)clock() >= t->opt_deadline) break;
-        if (!qp_fit_face(n,active,target,inv,knots,x,price,diag,off,rhs)) break;
+        if (!qp_fit_face(n,active,target,inv,knots,x,price,diag,off,rhs,anchored)) break;
         int leaving = -1;
         double step = 1.0;
         for (int i = 0; i < m; i++) if (active[i] && price[i] < -tol) {
@@ -1643,8 +1686,8 @@ static int qp_convex_fit(PRIMALtask_t t, int sense, int budget)
             active[entering] = 1;
             continue;
         }
-        /* All row bounds are zero and the variables are free, so the
-         * dual objective without the common offset is -x'Qx/2. */
+        /* All row bounds are zero. Only fixed coordinates can add a
+         * bound-price contribution to the dual objective on this face. */
         double p = 0.0, half_q = 0.0, comp = 0.0;
         for (int j = 0; j < n; j++) {
             double q = 0.5*x[j]/inv[j];
@@ -1655,8 +1698,13 @@ static int qp_convex_fit(PRIMALtask_t t, int sense, int budget)
             comp = fmax(comp,fabs(u[i]*qp_second_diff(x,i)));
             dual[rows[i]] = -u[i]/coef[rows[i]];
         }
-        double gap_tol = fmin(1e-8,t->tol_qo_gap)*(1.0+fmax(fabs(p),fabs(half_q)));
-        if (!(fabs(p+half_q) <= gap_tol && comp <= gap_tol) || !isfinite(gap_tol)) break;
+        double d = -half_q;
+        if (anchored) {
+            d += x[m]*(sense*t->c[m]+x[m]/inv[m]-u[m-2]+2.0*u[m-1]);
+            d += x[m+1]*(sense*t->c[m+1]+x[m+1]/inv[m+1]-u[m-1]);
+        }
+        double gap_tol = fmin(1e-8,t->tol_qo_gap)*(1.0+fmax(fabs(p),fabs(d)));
+        if (!(fabs(p-d) <= gap_tol && comp <= gap_tol) || !isfinite(gap_tol)) break;
         solved = qp_face_publish(t,sense,x,dual);
         break;
     }
