@@ -219,9 +219,9 @@ Un tempo preceduto da ≈ viene da una sola prova di copertura.
 
 | Esito | Primal | HiGHS |
 |---|---:|---:|
-| Ottimo verificato | 129 | 30 |
+| Ottimo verificato | 131 | 30 |
 | KKT fuori tolleranza | 0 | 73 |
-| Limite iterazioni | 9 | 0 |
+| Limite iterazioni | 7 | 0 |
 | Limite 60 s | 0 | 14 |
 | Lettura | 0 | 3 |
 | Modello diverso | 0 | 1 |
@@ -287,8 +287,16 @@ ricontrolla il candidato dopo il postsolve prima di arrestarsi.
 Primal verifica cinque altri ottimi in tre prove seriali a `1e-8`,
 60 s e 8 GiB. Sono `QSCAGR7`, `QSCFXM1`, `QSCSD6`, `QSHARE2B`
 e `STCQP2`. Il maggiore errore KKT delle 15 prove è `1.04e-9`.
-`QE226` raggiunge il limite di iterazioni dopo il rifiuto del
-candidato fuori tolleranza. Restano nove limiti di iterazioni.
+`QE226` raggiungeva ancora il limite di iterazioni dopo il rifiuto del
+candidato fuori tolleranza. Quel giro lasciava nove casi aperti.
+
+Due ulteriori recuperi del **2026-12-15** portano la copertura a **131/138**.
+`QE226` usa il recupero dei prezzi dei bound in ordine inverso delle
+deduzioni. `QSCFXM2` converge con una ripartenza che rafforza la
+regolarizzazione delle uguaglianze. Entrambi passano tre prove
+seriali a `1e-8`, 60 s e 8 GiB. I sette casi residui raggiungono
+il limite di iterazioni.
+[Recupero dei prezzi](algorithms/presolve.md#redundant-rows-and-bound-tightening)
 
 ### Esiti delle 138 istanze
 
@@ -378,7 +386,7 @@ candidato fuori tolleranza. Restano nove limiti di iterazioni.
 | `QBORE3D` | Ottimo verificato | KKT fuori tolleranza | `1.69e-09` | `7.25e-03` | ≈3.5146 | — |
 | `QBRANDY` | Ottimo verificato | KKT fuori tolleranza | `3.60e-09` | `5.75e-05` | ≈12.62 | — |
 | `QCAPRI` | Limite iterazioni | Errore solver | — | — | — | — |
-| `QE226` | Limite iterazioni | Errore solver | — | — | — | — |
+| `QE226` | Ottimo verificato | Errore solver | `7.98e-11` | — | 55.965 | — |
 | `QETAMACR` | Ottimo verificato | KKT fuori tolleranza | `3.45e-12` | `3.44e-08` | 13.770 | — |
 | `QFFFFF80` | Ottimo verificato | KKT fuori tolleranza | `4.53e-09` | `1.40e-02` | 52.452 | — |
 | `QFORPLAN` | Ottimo verificato | KKT fuori tolleranza | `5.55e-09` | `6.47e-07` | 80.681 | — |
@@ -398,7 +406,7 @@ candidato fuori tolleranza. Restano nove limiti di iterazioni.
 | `QSCAGR25` | Ottimo verificato | Errore solver | `2.33e-10` | — | ≈24.931 | — |
 | `QSCAGR7` | Ottimo verificato | KKT fuori tolleranza | `9.09e-13` | `6.36e-07` | 0.72033 | — |
 | `QSCFXM1` | Ottimo verificato | KKT fuori tolleranza | `1.04e-09` | `3.64e-06` | 199.65 | — |
-| `QSCFXM2` | Limite iterazioni | KKT fuori tolleranza | — | `4.13e-06` | — | — |
+| `QSCFXM2` | Ottimo verificato | KKT fuori tolleranza | `5.82e-11` | `4.13e-06` | 194.59 | — |
 | `QSCFXM3` | Limite iterazioni | KKT fuori tolleranza | — | `5.47e-06` | — | — |
 | `QSCORPIO` | Ottimo verificato | Ottimo verificato | `3.30e-09` | `2.89e-09` | **0.86692** | 1.95 |
 | `QSCRS8` | Ottimo verificato | KKT fuori tolleranza | `7.96e-09` | `2.50e-05` | 81.449 | — |

@@ -160,6 +160,10 @@ start puts some variables close to the boundary of the orthant. Each
 restart uses the remaining iteration and time budgets with the same
 stopping tolerances. Test T358 constructs a sparse QP with a known
 KKT point and checks recovery within 120 iterations.
+For an augmented system with at most 3,000 rows, the solver can try
+the orthant center once more with an equality shift of at least
+$10^{-8}$ if the preceding attempt stalls. The larger shift stabilizes
+the direction solve. Acceptance still uses the original model.
 
 The sparse IPM also checks primal row feasibility in the units of the
 original model. For an inequality it removes the slack contribution
@@ -177,7 +181,9 @@ recovers its primal point and prices in the original coordinates.
 If bound tightening introduced a stronger bound, the postsolve can
 transfer its price to the row that implied it. Evaluation uses that
 same transfer and the same recovered prices as the result published by
-the API. For the minimization form with signed prices $y$ and $z$,
+the API. It visits implied bounds in [reverse row order](presolve.md#redundant-rows-and-bound-tightening)
+so a later row can pass its price contribution to an earlier implication.
+For the minimization form with signed prices $y$ and $z$,
 negative prices act on lower sides and positive prices act on upper
 sides. For each finite side associated with a price, let $b_i$ and
 $\ell_j$ denote the corresponding row and variable bound. With the

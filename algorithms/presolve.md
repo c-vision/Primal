@@ -61,6 +61,17 @@ $t_{\max}$ (the same sum with the bounds swapped).
   sign selects the side. Test `T355` checks this on two nonnegative
   variables fixed at zero by a common upper row.
 
+For a QP, price recovery visits the implications in reverse row order.
+Suppose the first row gives $x\ge1$ and a later row $y-x\ge0$ gives
+the implied bound $y\ge1$. With a quadratic objective
+$\tfrac12(x^2+y^2)$, both variables equal 1 at the optimum. Transferring
+the lower-bound price on $y$ to $y-x\ge0$ also contributes to the
+stationarity equation for $x$. Visiting $x\ge1$ next lets its price
+absorb that contribution. The recovered row multipliers in the
+nonnegative convention are 1 for $y-x\ge0$ and 2 for $x\ge1$.
+Test T365 checks these prices, both constraints and objective agreement
+over independent copies of the model.
+
 Both skip equality rows (tightening one "moves the infeasibility from the constraint to
 the bound and the Farkas vector, which lives on the rows, no longer measures") and rows
 with quadratic or PSD terms. For integer variables an opt-in switch,

@@ -1790,7 +1790,7 @@ int ipm_solve_qp_csc_checked(const int *Aptr, const int *Arow, const double *Ava
 restart:
     /* ---- starting point (Mehrotra LS, Theta = I) ---- */
     if (x0) { for (int j = 0; j < n; j++) if (x0[j] != x0[j]) { x0 = NULL; break; } }
-    if (restart_count == 2) {
+    if (restart_count >= 2) {
         /* The least-squares start has already stalled. Use the positive
          * orthant center and keep the same combined-step equations. */
         for (int i = 0; i < m; i++) y[i] = 0.0;
@@ -1976,7 +1976,7 @@ restart:
             delta = fmax(1e-12, fmin(delta, mu));
         /* On a large stalled system the coupled retry can retain a
          * stronger equality shift while it recovers a usable direction. */
-        if (restart_count && exact && m > 3000)
+        if (restart_count && exact && (m > 3000 || restart_count == 3))
             delta = fmax(delta, 1e-8);
         double dp = exact ? 0.0 : delta * (1.0 + mx);
         double dd = exact ? 0.0 : delta * (1.0 + mz);
@@ -2129,7 +2129,10 @@ legacy:
         for (int j = 0; j < n; j++) { x[j] += ap*dxC[j]; z[j] += ad*dzC[j]; }
         for (int i = 0; i < m; i++) y[i] += ad*tmpm[i];
     }
-    if (restart_count < 2 && (status == IPM_SINGULAR || status == IPM_MAXITER) &&
+    /* Moderately sized systems can also try the orthant center with
+     * stronger equality regularization if the first center stalls. */
+    if ((restart_count < 2 || (restart_count == 2 && m <= 3000 && direct.factor)) &&
+        (status == IPM_SINGULAR || status == IPM_MAXITER) &&
         max_iter-iterations >= 24 && !ipm_past_deadline() && !g_obj_cut_hit) {
         /* Try the augmented factor on moderately sized sparse problems
          * where the first pass formed the Schur complement. */

@@ -88,61 +88,73 @@ static int qp_refine_bound_prices(PRIMALtask_t t, const double *x, const double 
     return 1;
 }
 
+typedef struct { int row, col, side; } QpBoundLift;
+
 typedef struct {
     const StdForm *sf;
     const double *rs, *ds, *bt_lx, *bt_ux, *bt_locoef, *bt_upcoef;
     const int *bt_lorow, *bt_uprow;
     PRIMALtask_t task;
     int sense, refine_prices;
+    size_t num_lifts;
+    QpBoundLift *lifts;
     double *work;
 } StdPostsolve;
+
+static int qp_lift_order(const void *first, const void *second)
+{
+    const QpBoundLift *a = first, *b = second;
+    if (a->row != b->row) return b->row-a->row;
+    if (a->col != b->col) return a->col-b->col;
+    return a->side-b->side;
+}
+
+static double std_column_price(const StdPostsolve *post, int j,
+                               const double *Qx, const double *y)
+{
+    PRIMALtask_t t = post->task;
+    double qv = Qx ? post->sense*Qx[j] : 0.0, av = 0.0;
+    const Col *col = &t->cols[j];
+    for (int k = 0; k < col->nz; k++) av += col->val[k]*y[col->sub[k]];
+    return -(post->sense*t->c[j]+qv+av);
+}
+
+static int std_lift_price(const StdPostsolve *post, int j, int side,
+                          const double *x, const double *Qx, double *y)
+{
+    int upper = side >= 0 && post->bt_uprow[j] >= 0 &&
+                x[j] >= post->bt_ux[j]-1e-7*(1.0+fabs(post->bt_ux[j]));
+    int lower = side <= 0 && post->bt_lorow[j] >= 0 &&
+                x[j] <= post->bt_lx[j]+1e-7*(1.0+fabs(post->bt_lx[j]));
+    if (!upper && !lower) return 0;
+    double price = std_column_price(post, j, Qx, y);
+    if (upper && price > 0.0 && post->bt_upcoef[j] != 0.0)
+        y[post->bt_uprow[j]] += price/post->bt_upcoef[j];
+    else if (lower && price < 0.0 && post->bt_locoef[j] != 0.0)
+        y[post->bt_lorow[j]] += price/post->bt_locoef[j];
+    else
+        return 0;
+    return 1;
+}
 
 static void std_dual_prices(const StdPostsolve *post, const double *x,
                             const double *ystd, const double *Qxv,
                             double *ymin, double *zmin)
 {
     PRIMALtask_t t = post->task;
-    int s = post->sense, nvar = t->numvar, ncon = t->numcon;
     stdform_map_y(post->sf, ystd, ymin);
-    for (int i = 0; i < ncon; i++) ymin[i] *= post->rs[i];   /* y_orig = R y' */
-    /* z_min = -(ci + s*Q x + A_orig' ymin), with sparse original Q and unscaled x */
-    for (int j = 0; j < nvar; j++) {
-        double qv = Qxv ? s * Qxv[j] : 0.0;
-        double av = 0.0;
-        const Col *c = &t->cols[j];
-        for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
-        zmin[j] = -(s * t->c[j] + qv + av);
-    }
-    /* Transfer the price of an active tightened side to its implying row.
-     * The price sign selects the side when both bounds are active. */
-    {
-        int changed = 0;
-        for (int j = 0; j < nvar; j++) {
-            int upper = post->bt_uprow[j] >= 0 && x[j] >= post->bt_ux[j] - 1e-7 * (1.0 + fabs(post->bt_ux[j]));
-            int lower = post->bt_lorow[j] >= 0 && x[j] <= post->bt_lx[j] + 1e-7 * (1.0 + fabs(post->bt_lx[j]));
-            if (!upper && !lower) continue;
-            double qv = Qxv ? s * Qxv[j] : 0.0;
-            double av = 0.0;
-            const Col *c = &t->cols[j];
-            for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
-            double zm = -(s * t->c[j] + qv + av);
-            if (upper && zm > 0.0 && post->bt_upcoef[j] != 0.0) {
-                ymin[post->bt_uprow[j]] += zm / post->bt_upcoef[j];
-                changed = 1;
-            } else if (lower && zm < 0.0 && post->bt_locoef[j] != 0.0) {
-                ymin[post->bt_lorow[j]] += zm / post->bt_locoef[j];
-                changed = 1;
-            }
+    for (int i = 0; i < t->numcon; i++) ymin[i] *= post->rs[i];
+    /* Tightening scans rows in increasing order. Transfer later prices
+     * first so earlier implied bounds can pass along any resulting price. */
+    if (t->has_qobj) {
+        for (size_t k = 0; k < post->num_lifts; k++) {
+            const QpBoundLift *lift = &post->lifts[k];
+            std_lift_price(post, lift->col, lift->side, x, Qxv, ymin);
         }
-        if (changed)
-            for (int j = 0; j < nvar; j++) {
-                double qv = Qxv ? s * Qxv[j] : 0.0;
-                double av = 0.0;
-                const Col *c = &t->cols[j];
-                for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
-                zmin[j] = -(s * t->c[j] + qv + av);
-            }
+    } else {
+        for (int j = 0; j < t->numvar; j++) std_lift_price(post, j, 0, x, Qxv, ymin);
     }
+    for (int j = 0; j < t->numvar; j++) zmin[j] = std_column_price(post, j, Qxv, ymin);
 }
 
 static int qp_measure_side(double value, double price, double lo, double up,
@@ -509,6 +521,27 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         .refine_prices = method == 3 && sf->m > 600
     };
 
+    if (hasQ) {
+        for (int j = 0; j < nvar; j++)
+            post.num_lifts += (bt_lorow[j] >= 0) + (bt_uprow[j] >= 0);
+        if (post.num_lifts) {
+            post.lifts = malloc(post.num_lifts*sizeof(*post.lifts));
+            if (!post.lifts) {
+                free(xt); free(ystd); free(zst); free(rs); free(ds); free(x0); free(y0);
+                stdform_free(sf); free(ptr); free(sub); free(aval); free(sqv);
+                free(bt_lorow); free(bt_uprow); free(bt_locoef); free(bt_upcoef);
+                free(bt_lx); free(bt_ux);
+                return PRIMAL_RES_ERR_ALLOC;
+            }
+            size_t k = 0;
+            for (int j = 0; j < nvar; j++) {
+                if (bt_lorow[j] >= 0) post.lifts[k++] = (QpBoundLift){ bt_lorow[j], j, -1 };
+                if (bt_uprow[j] >= 0) post.lifts[k++] = (QpBoundLift){ bt_uprow[j], j,  1 };
+            }
+            qsort(post.lifts, post.num_lifts, sizeof(*post.lifts), qp_lift_order);
+        }
+    }
+
     /* Ray capture: own/pray are what the tableau simplex writes in the space it
      * solved (reduced when presolve ran); yray/xray are the same candidates in
      * the full standard form, which is where they get measured. */
@@ -629,6 +662,7 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         free(xt); free(ystd); free(zst); free(rs); free(ds);
         stdform_free(sf); free(ptr); free(sub); free(aval); free(sqv);
         free(bt_lorow); free(bt_uprow); free(bt_locoef); free(bt_upcoef); free(bt_lx); free(bt_ux);
+        free(post.lifts);
         if (status == STD_INFEASIBLE) return PRIMAL_RES_ERR_INFEASIBLE;
         if (status == STD_UNBOUNDED) return PRIMAL_RES_ERR_UNBOUNDED;
         if (status == STD_MEMORY) return PRIMAL_RES_ERR_ALLOC;
@@ -644,12 +678,14 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         free(xt); free(ystd); free(zst);
         stdform_free(sf); free(ptr); free(sub); free(aval); free(sqv);
         free(bt_lorow); free(bt_uprow); free(bt_locoef); free(bt_upcoef); free(bt_lx); free(bt_ux);
+        free(post.lifts);
         return PRIMAL_RES_ERR_ALLOC;
     }
     /* Qx (sparse, original Q) — reused for zmin, pobj and dobj */
     double xQx = 0.0;
     if (Qxv) { task_Qx(t, t->x, Qxv); for (int j = 0; j < nvar; j++) xQx += t->x[j] * Qxv[j]; }
     std_dual_prices(&post, t->x, ystd, Qxv, ymin, zmin);
+    free(post.lifts);
     free(bt_lorow); free(bt_uprow); free(bt_locoef); free(bt_upcoef); free(bt_lx); free(bt_ux);
 
     /* ---------- objective values ---------- */

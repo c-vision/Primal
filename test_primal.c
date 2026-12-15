@@ -24689,8 +24689,44 @@ static void test_t364(void) {
     check(fabs(0.5*(x[0]*x[0]+x[1]*x[1])-0.25) <= 1e-8,"known objective");
 }
 
+static void test_t365(void) {
+    cur_name = "T365 sparse QP recovers prices with chained implied bounds";
+    enum { N = 48 };
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t,N);
+    PRIMAL_appendcons(t,N);
+    for (int j = 0; j < N; j++) {
+        PRIMAL_putvarbound(t,j,PRIMAL_BK_FR,0.0,0.0);
+        PRIMAL_putqobjij(t,j,j,1.0);
+        double lower = j % 2 == 0 ? 1.0 : 0.0;
+        PRIMAL_putconbound(t,j,PRIMAL_BK_LO,lower,0.0);
+        PRIMAL_putaij(t,j,j,1.0);
+        if (j % 2) PRIMAL_putaij(t,j,j-1,-1.0);
+    }
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve independent pairs");
+    double x[N] = {0}, y[N] = {0}, z[N] = {0}, w[N] = {0}, po = NAN, d = NAN;
+    check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"primal point");
+    check_rc(PRIMAL_gety(t,PRIMAL_SOL_ITR,y),PRIMAL_RES_OK,"original row prices");
+    check_rc(PRIMAL_getslx(t,PRIMAL_SOL_ITR,z),PRIMAL_RES_OK,"lower variable prices");
+    check_rc(PRIMAL_getsux(t,PRIMAL_SOL_ITR,w),PRIMAL_RES_OK,"upper variable prices");
+    for (int j = 0; j < N; j += 2) {
+        check(fabs(x[j]-1.0) <= 1e-8 && fabs(x[j+1]-x[j]) <= 1e-8,"binding lower rows");
+        check(fabs(y[j]+2.0) <= 1e-8 && fabs(y[j+1]+1.0) <= 1e-8,"stationary original prices");
+        check(fabs(z[j])+fabs(w[j])+fabs(z[j+1])+fabs(w[j+1]) <= 1e-8,
+              "free variables have no bound prices");
+    }
+    PRIMAL_getprimalobj(t,PRIMAL_SOL_ITR,&po);
+    PRIMAL_getdualobj(t,PRIMAL_SOL_ITR,&d);
+    double objective_tol = 1e-8*(1.0+N/2.0);
+    check(fabs(po-N/2.0) <= objective_tol && fabs(d-N/2.0) <= objective_tol &&
+          fabs(po-d) <= objective_tol,"strong duality");
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t365();
     test_t364();
     test_t363();
     test_t362();
