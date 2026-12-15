@@ -123,7 +123,8 @@ def resident_memory_reader():
 
 
 def run_worker(solver, model, base, *, library, tol, limit, wall_limit,
-               memory_limit_mib=None, fixed_mps=False, preserve_coefficients=False):
+               memory_limit_mib=None, fixed_mps=False, preserve_coefficients=False,
+               primal_qp_conic=False):
     cmd = [sys.executable, str(WORKER.resolve()), solver, str(model),
            str(base.with_suffix(".npz")), "--tol", str(tol)]
     if limit is not None:
@@ -137,6 +138,8 @@ def run_worker(solver, model, base, *, library, tol, limit, wall_limit,
     # Bench tuning and debugging flags can change native routing or tolerances.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GMB_")}
     env.update(THREAD_ENV)
+    if primal_qp_conic:
+        env["GMB_QP_CONIC"] = "1"
     resident_bytes = resident_memory_reader() if memory_limit_mib is not None else None
     memory_limit = memory_limit_mib * 1024**2 if resident_bytes is not None else None
     start = time.perf_counter()
@@ -219,6 +222,7 @@ def metadata(options):
         limit=options.limit, wall_limit=options.wall_limit, memory_limit_mib=options.memory_limit_mib,
         tolerance=options.tol, threads=1, runs=options.runs, fixed_mps=options.fixed_mps,
         preserve_coefficients=options.preserve_coefficients,
+        primal_qp_conic=options.primal_qp_conic,
     )
 
 
@@ -260,10 +264,14 @@ def main():
                         help="Use fixed-format MPS reading and cross-check both loaded models")
     parser.add_argument("--preserve-coefficients", action="store_true",
                         help="Restore coefficients filtered by HiGHS in fixed-format PRIMAL runs")
+    parser.add_argument("--primal-qp-conic", action="store_true",
+                        help="Try the conic QP encoding with an external process deadline")
     parser.add_argument("--runs", type=int, default=1)
     opt = parser.parse_args()
     if opt.preserve_coefficients and (not opt.fixed_mps or set(opt.solvers) != {"primal"}):
         parser.error("--preserve-coefficients requires --fixed-mps --solvers primal")
+    if opt.primal_qp_conic and (set(opt.solvers) != {"primal"} or opt.limit is not None):
+        parser.error("--primal-qp-conic requires --solvers primal and a process deadline via --wall-limit")
     limits = (opt.tol, opt.wall_limit) if opt.limit is None else (opt.tol, opt.wall_limit, opt.limit)
     if opt.runs < 1 or not all(math.isfinite(x) and x > 0 for x in limits):
         parser.error("Require positive finite limits, tolerance and at least one run")
@@ -307,7 +315,8 @@ def main():
                 result = run_worker(solver, model.resolve(), base.resolve(), library=opt.library,
                                     tol=opt.tol, limit=opt.limit, wall_limit=opt.wall_limit,
                                     memory_limit_mib=opt.memory_limit_mib, fixed_mps=opt.fixed_mps,
-                                    preserve_coefficients=opt.preserve_coefficients)
+                                    preserve_coefficients=opt.preserve_coefficients,
+                                    primal_qp_conic=opt.primal_qp_conic)
                 result.update(dataset=manifest["dataset"], instance=case["name"], sha256=checksum,
                               run=run+1, solver=solver, bpmpd_objective=case["bpmpd_objective"])
                 if "objective" in result:

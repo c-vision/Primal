@@ -95,6 +95,24 @@ The runner alternates solver order and records the duration of the
 solve call. Report a timing win when all six solves pass validation
 and the same solver is faster in all three pairs.
 
+### Optional conic check
+
+The conic encoding of the quadratic objective is available as an
+explicit check for small QPs. The runner applies the same original
+model and KKT validation, with a process deadline and memory budget.
+Run QCAPRI with this command after preparing the benchmark assets.
+
+```sh
+python3 tools/mittelmann_qp.py --cases QCAPRI --solvers primal \
+  --primal-qp-conic --library out/libprimal.dylib --build 'Release -O2' \
+  --tol 1e-8 --runs 3 --wall-limit 60 --memory-limit-mib 8192 \
+  --out out/mittelmann/qcapri-conic
+```
+
+The conic engine uses the process deadline. Report its result
+separately from the default QP route, which also uses an internal
+solver time limit in the full campaign.
+
 ## What the verifier checks
 
 HiGHS reads the original QPS independently. For PRIMAL the verifier aligns

@@ -434,6 +434,7 @@ Maros–Mészáros QPS files. Primal verifies **134** optima and HiGHS verifies
 **30** at `1e-8`. The latest follow-ups recovered 16 more optima and
 verified the four instances that needed exact fixed-column coefficient
 reconstruction. Four Primal instances still reach the iteration limit.
+QCAPRI also verifies through the optional conic encoding.
 The table lists the **24** cases where both solvers passed the original
 KKT checks and Primal was faster in each of three alternating runs.
 [All 138 results and protocol](BENCHMARKS.md#campagna-mittelmann-sui-138-qp)

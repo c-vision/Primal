@@ -306,6 +306,13 @@ stesso budget complessivo di iterazioni, 60 s e 8 GiB.
 Restano al limite di iterazioni `QCAPRI`, `QGFRDXPN`, `STADAT1`
 e `STADAT3`.
 
+`QCAPRI` verifica inoltre l'ottimo con la codifica conica
+opzionale del QP. Tre prove seriali sul QPS originale danno
+una mediana di **1,613 s** di solve, obiettivo `66793293.2691208`
+ed errore KKT massimo `9.04e-9`. Il supervisore impone il limite
+di processo di 60 s e 8 GiB. La riga della tabella si riferisce
+al percorso predefinito. [Comando riproducibile](docs/mittelmann.md#optional-conic-check)
+
 ### Esiti delle 138 istanze
 
 | Istanza | Primal | HiGHS | KKT max Primal | KKT max HiGHS | Primal solve (ms) | HiGHS solve (ms) |
