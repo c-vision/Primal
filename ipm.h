@@ -78,6 +78,11 @@ typedef struct {
     double tol;
     int slack, sign;
 } IpmQpRow;
+typedef struct {
+    const IpmQpRow *rows;
+    int (*accept)(void *context, const double *x, const double *y);
+    void *context;
+} IpmQpCheck;
 int ipm_solve_qp_csc_checked(const int *Aptr, const int *Arow, const double *Aval,
                      const int *Qptr, const int *Qrow, const double *Qval,
                      int m, int n,
@@ -86,6 +91,6 @@ int ipm_solve_qp_csc_checked(const int *Aptr, const int *Arow, const double *Ava
                      int max_iter,
                      double *x /*n*/, double *y /*m*/, double *z /*n*/,
                      const double *x0 /*nullable*/, const double *y0 /*nullable*/,
-                     const IpmQpRow *original_rows);
+                     const IpmQpCheck *check);
 
 #endif /* IPM_H */

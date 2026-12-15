@@ -430,12 +430,12 @@ CONT-300 and EXDATA report medians of three verified Primal runs.
 #### Mittelmann QP corpus
 
 The campaign and follow-ups through 2026-12-15 cover all 138 original
-Maros–Mészáros QPS files. Primal verifies **124** optima and HiGHS verifies
-**30** at `1e-8`. The latest follow-up recovered HUES-MOD, HUESTIS, KSIP,
-LASER, QBEACONF and QSTAIR. The verifier preserved all the original
-coefficients in the fixed-column QPS files. The table lists the **24**
-cases where both solvers passed the original KKT checks and Primal
-was faster in each of three alternating runs.
+Maros–Mészáros QPS files. Primal verifies **129** optima and HiGHS verifies
+**30** at `1e-8`. The latest follow-ups recovered 11 more optima and
+verified the four instances that needed exact fixed-column coefficient
+reconstruction. Nine Primal instances still reach the iteration limit.
+The table lists the **24** cases where both solvers passed the original
+KKT checks and Primal was faster in each of three alternating runs.
 [All 138 results and protocol](BENCHMARKS.md#campagna-mittelmann-sui-138-qp)
 
 | instance | vars x cons | Primal median solve (ms) | HiGHS median solve (ms) | Largest Primal KKT error |

@@ -1691,7 +1691,7 @@ int ipm_solve_qp_csc_checked(const int *Aptr, const int *Arow, const double *Ava
                      double tol_gap, double tol_pfeas, double tol_dfeas,
                      int max_iter, double *x, double *y, double *z,
                      const double *x0, const double *y0,
-                     const IpmQpRow *original_rows)
+                     const IpmQpCheck *check)
 {
     if (n <= 0) return IPM_OPTIMAL;
     if (m <= 0) return IPM_MAXITER;
@@ -1939,15 +1939,16 @@ restart:
                     break;
                 }
             }
-            if (row_feasible && original_rows) for (int i = 0; i < m; i++) {
-                const IpmQpRow *row = &original_rows[i];
+            if (row_feasible && check && check->rows) for (int i = 0; i < m; i++) {
+                const IpmQpRow *row = &check->rows[i];
                 /* Remove the nonnegative slack before checking the
                  * excess of a one-sided row in the original model. */
                 double excess = row->slack < 0 ? fabs(rp[i]) :
                     row->sign*rp[i]-x[row->slack];
                 if (!(excess <= row->tol)) { row_feasible = 0; break; }
             }
-            if (row_feasible && (!exact || fabs(pobj-dobj) <= tol_gap * (1.0 + fabs(pobj)))) {
+            if (row_feasible && (!exact || fabs(pobj-dobj) <= tol_gap * (1.0 + fabs(pobj))) &&
+                (!check || !check->accept || check->accept(check->context, x, y))) {
                 status = IPM_OPTIMAL;
                 break;
             }

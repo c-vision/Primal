@@ -219,9 +219,9 @@ Un tempo preceduto da ≈ viene da una sola prova di copertura.
 
 | Esito | Primal | HiGHS |
 |---|---:|---:|
-| Ottimo verificato | 124 | 30 |
-| KKT fuori tolleranza | 6 | 73 |
-| Limite iterazioni | 8 | 0 |
+| Ottimo verificato | 129 | 30 |
+| KKT fuori tolleranza | 0 | 73 |
+| Limite iterazioni | 9 | 0 |
 | Limite 60 s | 0 | 14 |
 | Lettura | 0 | 3 |
 | Modello diverso | 0 | 1 |
@@ -278,9 +278,17 @@ i coefficienti che HiGHS scarta. Confronta anche il modello risultante
 con quello caricato da Primal prima del solve. I tempi di questi
 quattro QP misurano la copertura sul QPS originale. Restano invariate
 le 24 vittorie nelle 28 coppie confrontabili. Primal legge tutte le
-138 istanze e ne restano 14 senza ottimo verificato.
+138 istanze. Quel giro ne lasciava 14 senza ottimo verificato.
 [Protocollo sui coefficienti dei QPS](docs/mittelmann.md#what-the-verifier-checks) ·
 [Derivazione dei percorsi diagonali](algorithms/quadratic_programming.md#diagonal-qps-with-few-active-constraints)
+
+Nel giro seguente del **2026-12-15**, il punto interno sparso
+ricontrolla il candidato dopo il postsolve prima di arrestarsi.
+Primal verifica cinque altri ottimi in tre prove seriali a `1e-8`,
+60 s e 8 GiB. Sono `QSCAGR7`, `QSCFXM1`, `QSCSD6`, `QSHARE2B`
+e `STCQP2`. Il maggiore errore KKT delle 15 prove è `1.04e-9`.
+`QE226` raggiunge il limite di iterazioni dopo il rifiuto del
+candidato fuori tolleranza. Restano nove limiti di iterazioni.
 
 ### Esiti delle 138 istanze
 
@@ -370,7 +378,7 @@ le 24 vittorie nelle 28 coppie confrontabili. Primal legge tutte le
 | `QBORE3D` | Ottimo verificato | KKT fuori tolleranza | `1.69e-09` | `7.25e-03` | ≈3.5146 | — |
 | `QBRANDY` | Ottimo verificato | KKT fuori tolleranza | `3.60e-09` | `5.75e-05` | ≈12.62 | — |
 | `QCAPRI` | Limite iterazioni | Errore solver | — | — | — | — |
-| `QE226` | KKT fuori tolleranza | Errore solver | `1.07e-04` | — | — | — |
+| `QE226` | Limite iterazioni | Errore solver | — | — | — | — |
 | `QETAMACR` | Ottimo verificato | KKT fuori tolleranza | `3.45e-12` | `3.44e-08` | 13.770 | — |
 | `QFFFFF80` | Ottimo verificato | KKT fuori tolleranza | `4.53e-09` | `1.40e-02` | 52.452 | — |
 | `QFORPLAN` | Ottimo verificato | KKT fuori tolleranza | `5.55e-09` | `6.47e-07` | 80.681 | — |
@@ -388,21 +396,21 @@ le 24 vittorie nelle 28 coppie confrontabili. Primal legge tutte le
 | `QRECIPE` | Limite iterazioni | KKT fuori tolleranza | — | `4.84e-06` | — | — |
 | `QSC205` | Ottimo verificato | KKT fuori tolleranza | `2.54e-10` | `3.69e-07` | 1.940 | — |
 | `QSCAGR25` | Ottimo verificato | Errore solver | `2.33e-10` | — | ≈24.931 | — |
-| `QSCAGR7` | KKT fuori tolleranza | KKT fuori tolleranza | `2.58e-05` | `6.36e-07` | — | — |
-| `QSCFXM1` | KKT fuori tolleranza | KKT fuori tolleranza | `4.44e-06` | `3.64e-06` | — | — |
+| `QSCAGR7` | Ottimo verificato | KKT fuori tolleranza | `9.09e-13` | `6.36e-07` | 0.72033 | — |
+| `QSCFXM1` | Ottimo verificato | KKT fuori tolleranza | `1.04e-09` | `3.64e-06` | 199.65 | — |
 | `QSCFXM2` | Limite iterazioni | KKT fuori tolleranza | — | `4.13e-06` | — | — |
 | `QSCFXM3` | Limite iterazioni | KKT fuori tolleranza | — | `5.47e-06` | — | — |
 | `QSCORPIO` | Ottimo verificato | Ottimo verificato | `3.30e-09` | `2.89e-09` | **0.86692** | 1.95 |
 | `QSCRS8` | Ottimo verificato | KKT fuori tolleranza | `7.96e-09` | `2.50e-05` | 81.449 | — |
 | `QSCSD1` | Ottimo verificato | KKT fuori tolleranza | `6.59e-09` | `1.30e-08` | ≈2.489 | — |
-| `QSCSD6` | KKT fuori tolleranza | KKT fuori tolleranza | `2.38e-08` | `2.99e-08` | — | — |
+| `QSCSD6` | Ottimo verificato | KKT fuori tolleranza | `7.46e-10` | `2.99e-08` | 13.329 | — |
 | `QSCSD8` | Ottimo verificato | Limite 60 s | `3.37e-09` | — | 100.171 | — |
 | `QSCTAP1` | Ottimo verificato | KKT fuori tolleranza | `8.00e-10` | `2.52e-08` | 1.357 | — |
 | `QSCTAP2` | Ottimo verificato | Errore solver | `1.60e-11` | — | ≈9.4032 | — |
 | `QSCTAP3` | Ottimo verificato | Errore solver | `5.31e-13` | — | ≈9.1156 | — |
 | `QSEBA` | Ottimo verificato | KKT fuori tolleranza | `1.80e-09` | `3.91e-07` | ≈49.548 | — |
 | `QSHARE1B` | Ottimo verificato | Errore solver | `6.22e-09` | — | 3.539 | — |
-| `QSHARE2B` | KKT fuori tolleranza | KKT fuori tolleranza | `7.15e-05` | `7.72e-08` | — | — |
+| `QSHARE2B` | Ottimo verificato | KKT fuori tolleranza | `2.27e-13` | `7.72e-08` | 1.0856 | — |
 | `QSHELL` | Ottimo verificato | KKT fuori tolleranza | `3.09e-11` | `1.02e-08` | 30.342 | — |
 | `QSHIP04L` | Ottimo verificato | Ottimo verificato | `1.34e-11` | `9.67e-10` | **27.767** | 35.980 |
 | `QSHIP04S` | Ottimo verificato | Ottimo verificato | `7.61e-11` | `9.71e-10` | 19.430 | 17.736 |
@@ -418,7 +426,7 @@ le 24 vittorie nelle 28 coppie confrontabili. Primal legge tutte le
 | `STADAT2` | Ottimo verificato | KKT fuori tolleranza | `7.47e-09` | `1.79e-04` | 1618.210 | — |
 | `STADAT3` | Limite iterazioni | Errore solver | — | — | — | — |
 | `STCQP1` | Ottimo verificato | Ottimo verificato | `3.09e-10` | `1.66e-09` | **28.977** | 25972 |
-| `STCQP2` | KKT fuori tolleranza | KKT fuori tolleranza | `8.06e-08` | `1.33e-08` | — | — |
+| `STCQP2` | Ottimo verificato | KKT fuori tolleranza | `3.95e-11` | `1.33e-08` | 79.407 | — |
 | `TAME` | Ottimo verificato | KKT fuori tolleranza | `6.99e-12` | `5.00e-08` | ≈0.031292 | — |
 | `UBH1` | Ottimo verificato | Limite 60 s | `1.15e-10` | — | 44.043 | — |
 | `VALUES` | Ottimo verificato | KKT fuori tolleranza | `1.34e-12` | `4.28e-08` | ≈36.031 | — |

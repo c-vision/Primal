@@ -53,7 +53,7 @@ static IpmQpRow *qp_original_rows(PRIMALtask_t t, const StdForm *sf,
  * can accumulate in the original objective even when each price is tiny.
  * Recheck the gap before publishing a version with those prices set to zero.
  * Each change to stationarity is bounded by the requested dual tolerance. */
-static int qp_refine_bound_prices(PRIMALtask_t t, const double *y, double *z,
+static int qp_refine_bound_prices(PRIMALtask_t t, const double *x, const double *y, double *z,
                                   double primal, double half_q, double *dual)
 {
     double dtol = fmin(1e-8, t->tol_qo_dfeas), change = 0.0, d = -half_q;
@@ -72,7 +72,7 @@ static int qp_refine_bound_prices(PRIMALtask_t t, const double *y, double *z,
         double b = z[j] > 0.0 ? up : lo;
         if (!isfinite(b)) return 0;
         d -= b*z[j];
-        if (fabs(z[j]) <= dtol && fabs(t->x[j]-b) > t->tol_qo_pfeas*(1.0+fabs(b)))
+        if (fabs(z[j]) <= dtol && fabs(x[j]-b) > t->tol_qo_pfeas*(1.0+fabs(b)))
             change += b*z[j];
     }
     double tol = t->tol_qo_gap*(1.0+fmax(fabs(d), fabs(primal)));
@@ -82,10 +82,124 @@ static int qp_refine_bound_prices(PRIMALtask_t t, const double *y, double *z,
     for (int j = 0; j < t->numvar; j++) {
         if (z[j] == 0.0 || fabs(z[j]) > dtol) continue;
         double b = z[j] > 0.0 ? t->bux[j] : t->blx[j];
-        if (fabs(t->x[j]-b) > t->tol_qo_pfeas*(1.0+fabs(b))) z[j] = 0.0;
+        if (fabs(x[j]-b) > t->tol_qo_pfeas*(1.0+fabs(b))) z[j] = 0.0;
     }
     *dual = d+change;
     return 1;
+}
+
+typedef struct {
+    const StdForm *sf;
+    const double *rs, *ds, *bt_lx, *bt_ux, *bt_locoef, *bt_upcoef;
+    const int *bt_lorow, *bt_uprow;
+    PRIMALtask_t task;
+    int sense, refine_prices;
+    double *work;
+} StdPostsolve;
+
+static void std_dual_prices(const StdPostsolve *post, const double *x,
+                            const double *ystd, const double *Qxv,
+                            double *ymin, double *zmin)
+{
+    PRIMALtask_t t = post->task;
+    int s = post->sense, nvar = t->numvar, ncon = t->numcon;
+    stdform_map_y(post->sf, ystd, ymin);
+    for (int i = 0; i < ncon; i++) ymin[i] *= post->rs[i];   /* y_orig = R y' */
+    /* z_min = -(ci + s*Q x + A_orig' ymin), with sparse original Q and unscaled x */
+    for (int j = 0; j < nvar; j++) {
+        double qv = Qxv ? s * Qxv[j] : 0.0;
+        double av = 0.0;
+        const Col *c = &t->cols[j];
+        for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
+        zmin[j] = -(s * t->c[j] + qv + av);
+    }
+    /* Transfer the price of an active tightened side to its implying row.
+     * The price sign selects the side when both bounds are active. */
+    {
+        int changed = 0;
+        for (int j = 0; j < nvar; j++) {
+            int upper = post->bt_uprow[j] >= 0 && x[j] >= post->bt_ux[j] - 1e-7 * (1.0 + fabs(post->bt_ux[j]));
+            int lower = post->bt_lorow[j] >= 0 && x[j] <= post->bt_lx[j] + 1e-7 * (1.0 + fabs(post->bt_lx[j]));
+            if (!upper && !lower) continue;
+            double qv = Qxv ? s * Qxv[j] : 0.0;
+            double av = 0.0;
+            const Col *c = &t->cols[j];
+            for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
+            double zm = -(s * t->c[j] + qv + av);
+            if (upper && zm > 0.0 && post->bt_upcoef[j] != 0.0) {
+                ymin[post->bt_uprow[j]] += zm / post->bt_upcoef[j];
+                changed = 1;
+            } else if (lower && zm < 0.0 && post->bt_locoef[j] != 0.0) {
+                ymin[post->bt_lorow[j]] += zm / post->bt_locoef[j];
+                changed = 1;
+            }
+        }
+        if (changed)
+            for (int j = 0; j < nvar; j++) {
+                double qv = Qxv ? s * Qxv[j] : 0.0;
+                double av = 0.0;
+                const Col *c = &t->cols[j];
+                for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
+                zmin[j] = -(s * t->c[j] + qv + av);
+            }
+    }
+}
+
+static int qp_measure_side(double value, double price, double lo, double up,
+                           double ptol, double dtol, double *dual, double *comp)
+{
+    if (!isfinite(value) || !isfinite(price)) return 0;
+    if ((isfinite(lo) && lo-value > ptol*(1.0+fabs(lo))) ||
+        (isfinite(up) && value-up > ptol*(1.0+fabs(up)))) return 0;
+    if (price == 0.0) return 1;
+    double b = price > 0.0 ? up : lo;
+    if (!isfinite(b)) return fabs(price) <= dtol;
+    *dual -= b*price;
+    *comp = fmax(*comp, fabs(price*(value-b)));
+    return 1;
+}
+
+/* A standard-form gap can differ from the original gap after shifting
+ * bounds and replacing prices through postsolve. Reconstruct the candidate
+ * with the same operations as publication, without writing task buffers. */
+static int qp_stop_original(void *context, const double *xt, const double *ystd)
+{
+    const StdPostsolve *post = context;
+    PRIMALtask_t t = post->task;
+    int n = t->numvar, m = t->numcon, sense = post->sense;
+    double *x = post->work, *Qx = x+n, *z = Qx+n, *y = z+n, *ax = y+m;
+    stdform_map_x(post->sf, xt, x);
+    for (int j = 0; j < n; j++) x[j] *= post->ds[j];
+    memset(Qx, 0, (size_t)n*sizeof(*Qx));
+    task_Qx(t, x, Qx);
+    std_dual_prices(post, x, ystd, Qx, y, z);
+
+    memset(ax, 0, (size_t)m*sizeof(*ax));
+    double half_q = 0.0, primal = 0.0;
+    for (int j = 0; j < n; j++) {
+        half_q += x[j]*Qx[j];
+        primal += t->c[j]*x[j];
+        const Col *col = &t->cols[j];
+        for (int k = 0; k < col->nz; k++) ax[col->sub[k]] += col->val[k]*x[j];
+    }
+    half_q *= 0.5*sense;
+    primal = sense*primal+half_q;
+    double dual = -half_q, comp = 0.0, ignored;
+    if (post->refine_prices) qp_refine_bound_prices(t, x, y, z, primal, half_q, &ignored);
+    for (int i = 0; i < m; i++) {
+        double lo, up;
+        bound_range(t->bkc[i], t->blc[i], t->buc[i], &lo, &up);
+        if (!qp_measure_side(ax[i], y[i], lo, up, t->tol_qo_pfeas, t->tol_qo_dfeas,
+                             &dual, &comp)) return 0;
+    }
+    for (int j = 0; j < n; j++) {
+        double lo, up;
+        bound_range(t->bkx[j], t->blx[j], t->bux[j], &lo, &up);
+        if (!qp_measure_side(x[j], z[j], lo, up, t->tol_qo_pfeas, t->tol_qo_dfeas,
+                             &dual, &comp)) return 0;
+    }
+    double gap_tol = t->tol_qo_gap*(1.0+fmax(fabs(primal), fabs(dual)));
+    return isfinite(primal) && isfinite(dual) && fabs(primal-dual) <= gap_tol && comp <= gap_tol;
 }
 
 /* Route the task to the engine selected by its model shape (MIP, SDP, conic,
@@ -388,6 +502,13 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         } else { free(x0); free(y0); x0 = y0 = NULL; }
     }
 
+    StdPostsolve post = {
+        .sf = sf, .rs = rs, .ds = ds, .bt_lx = bt_lx, .bt_ux = bt_ux,
+        .bt_locoef = bt_locoef, .bt_upcoef = bt_upcoef,
+        .bt_lorow = bt_lorow, .bt_uprow = bt_uprow, .task = t, .sense = s,
+        .refine_prices = method == 3 && sf->m > 600
+    };
+
     /* Ray capture: own/pray are what the tableau simplex writes in the space it
      * solved (reduced when presolve ran); yray/xray are the same candidates in
      * the full standard form, which is where they get measured. */
@@ -434,16 +555,22 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         presolve_free(pre);
     } else {
         IpmQpRow *rows = NULL;
-        if (hasQ && sf->m > 0) rows = qp_original_rows(t, sf, rs, ds, bt_ux);
-        if (hasQ && sf->m > 0 && !rows) status = STD_MEMORY;
+        IpmQpCheck check = {0};
+        if (hasQ && sf->m > 0) {
+            rows = qp_original_rows(t, sf, rs, ds, bt_ux);
+            post.work = malloc(((size_t)3*nvar+(size_t)2*ncon)*sizeof(*post.work));
+            check = (IpmQpCheck){ rows, qp_stop_original, &post };
+        }
+        if (hasQ && sf->m > 0 && (!rows || !post.work)) status = STD_MEMORY;
         else if (t->num_threads > 1 && (method == 0 || method == 1))
             status = solve_std_conc(sf->Aptr, sf->Arow, sf->Aval, sf->Qptr, sf->Qrow, sf->Qval,
                                     sf->m, sf->n, sf->b, sf->c, t,
-                                    xt, ystd, zst, x0, y0, own_y, own_x, rows);
+                                    xt, ystd, zst, x0, y0, own_y, own_x, &check);
         else
             status = solve_std_routed_checked(sf->Aptr, sf->Arow, sf->Aval, sf->Qptr, sf->Qrow, sf->Qval,
                                       sf->m, sf->n, sf->b, sf->c, t,
-                                      xt, ystd, zst, x0, y0, method, own_y, own_x, rows);
+                                      xt, ystd, zst, x0, y0, method, own_y, own_x, &check);
+        free(post.work);
         free(rows);
         if (status != STD_OPT && status != STD_MEMORY) {
             const double *cy = ray_candidate(own_y, ystd, sf->m);
@@ -522,46 +649,7 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
     /* Qx (sparse, original Q) — reused for zmin, pobj and dobj */
     double xQx = 0.0;
     if (Qxv) { task_Qx(t, t->x, Qxv); for (int j = 0; j < nvar; j++) xQx += t->x[j] * Qxv[j]; }
-    stdform_map_y(sf, ystd, ymin);
-    for (int i = 0; i < ncon; i++) ymin[i] *= rs[i];   /* y_orig = R y' */
-    /* z_min = -(ci + s*Q x + A_orig' ymin), with sparse original Q and unscaled x */
-    for (int j = 0; j < nvar; j++) {
-        double qv = Qxv ? s * Qxv[j] : 0.0;
-        double av = 0.0;
-        const Col *c = &t->cols[j];
-        for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
-        zmin[j] = -(s * t->c[j] + qv + av);
-    }
-    /* Transfer the price of an active tightened side to its implying row.
-     * The price sign selects the side when both bounds are active. */
-    {
-        int changed = 0;
-        for (int j = 0; j < nvar; j++) {
-            int upper = bt_uprow[j] >= 0 && t->x[j] >= bt_ux[j] - 1e-7 * (1.0 + fabs(bt_ux[j]));
-            int lower = bt_lorow[j] >= 0 && t->x[j] <= bt_lx[j] + 1e-7 * (1.0 + fabs(bt_lx[j]));
-            if (!upper && !lower) continue;
-            double qv = Qxv ? s * Qxv[j] : 0.0;
-            double av = 0.0;
-            const Col *c = &t->cols[j];
-            for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
-            double zm = -(s * t->c[j] + qv + av);
-            if (upper && zm > 0.0 && bt_upcoef[j] != 0.0) {
-                ymin[bt_uprow[j]] += zm / bt_upcoef[j];
-                changed = 1;
-            } else if (lower && zm < 0.0 && bt_locoef[j] != 0.0) {
-                ymin[bt_lorow[j]] += zm / bt_locoef[j];
-                changed = 1;
-            }
-        }
-        if (changed)
-            for (int j = 0; j < nvar; j++) {
-                double qv = Qxv ? s * Qxv[j] : 0.0;
-                double av = 0.0;
-                const Col *c = &t->cols[j];
-                for (int k = 0; k < c->nz; k++) av += c->val[k] * ymin[c->sub[k]];
-                zmin[j] = -(s * t->c[j] + qv + av);
-            }
-    }
+    std_dual_prices(&post, t->x, ystd, Qxv, ymin, zmin);
     free(bt_lorow); free(bt_uprow); free(bt_locoef); free(bt_upcoef); free(bt_lx); free(bt_ux);
 
     /* ---------- objective values ---------- */
@@ -572,8 +660,8 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
     t->pobj = po;
 
     double refined_dual = 0.0;
-    int refined = method == 3 && sf->m > 600 &&
-        qp_refine_bound_prices(t, ymin, zmin, s*(po-t->cfix), 0.5*s*xQx, &refined_dual);
+    int refined = post.refine_prices &&
+        qp_refine_bound_prices(t, t->x, ymin, zmin, s*(po-t->cfix), 0.5*s*xQx, &refined_dual);
 
     /* reported duals: y = s*ymin, z = s*zmin; sign-split into slc/suc/slx/sux */
     for (int i = 0; i < ncon; i++) {

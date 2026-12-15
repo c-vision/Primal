@@ -172,6 +172,28 @@ the changes to the right-hand side from variable shifts. Test T360
 checks a scaled equality whose original residual exceeded the tolerance
 at the earlier stopping point.
 
+Once a sparse candidate passes the standard-form stopping test, PRIMAL
+recovers its primal point and prices in the original coordinates.
+If bound tightening introduced a stronger bound, the postsolve can
+transfer its price to the row that implied it. Evaluation uses that
+same transfer and the same recovered prices as the result published by
+the API. For the minimization form with signed prices $y$ and $z$,
+negative prices act on lower sides and positive prices act on upper
+sides. For each finite side associated with a price, let $b_i$ and
+$\ell_j$ denote the corresponding row and variable bound. With the
+common objective constant omitted, the dual objective is
+
+$$
+d=-\frac12 x^TQx-\sum_i y_i b_i-\sum_j z_j\ell_j .
+$$
+
+The original check measures the gap against $1+\max(|p|,|d|)$,
+where $p=\frac12x^TQx+c^Tx$. It also checks bound feasibility,
+prices on absent sides and the products of prices with their slacks.
+If any check exceeds the requested tolerance, the IPM continues
+within its remaining budget. Test T364 checks that a rejected
+candidate triggers another iteration and a fresh check.
+
 The solver checks each direction in the regularized equations. It reuses the
 factor for one refinement with conventional regularization and up to five
 with exact complementarity. If a pivot fails with exact complementarity,

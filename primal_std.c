@@ -353,7 +353,7 @@ static int solve_std_routed_impl(const int *Aptr, const int *Arow, const double 
                             int m, int n, const double *b, const double *c,
                             PRIMALtask_t t, double *xt, double *ystd, double *zst,
                             const double *x0, const double *y0, int method,
-                            double *dray, double *pray, const IpmQpRow *original_rows);
+                            double *dray, double *pray, const IpmQpCheck *qp_check);
 /* Dispatch a standard-form solve through the given method, firing the
  * begin/end optimization callbacks around solve_std_routed_impl. Returns the
  * STD_* status of the chosen engine. */
@@ -362,13 +362,13 @@ int solve_std_routed_checked(const int *Aptr, const int *Arow, const double *Ava
                             int m, int n, const double *b, const double *c,
                             PRIMALtask_t t, double *xt, double *ystd, double *zst,
                             const double *x0, const double *y0, int method,
-                            double *dray, double *pray, const IpmQpRow *original_rows)
+                            double *dray, double *pray, const IpmQpCheck *qp_check)
 {
     int simplex = (method == 0 || method == 4 || method == STD_METHOD_MIP_SLACK);
     iter_cb_begin(t);
     cb_fire(t, simplex ? PRIMAL_CALLBACK_BEGIN_SIMPLEX : PRIMAL_CALLBACK_BEGIN_INTPNT);
     int st = solve_std_routed_impl(Aptr, Arow, Aval, Qptr, Qrow, Qval, m, n, b, c,
-                                   t, xt, ystd, zst, x0, y0, method, dray, pray, original_rows);
+                                   t, xt, ystd, zst, x0, y0, method, dray, pray, qp_check);
     cb_fire(t, simplex ? PRIMAL_CALLBACK_END_SIMPLEX : PRIMAL_CALLBACK_END_INTPNT);
     iter_cb_end();
     return st;
@@ -451,7 +451,7 @@ static int solve_std_routed_impl(const int *Aptr, const int *Arow, const double 
                             int m, int n, const double *b, const double *c,
                             PRIMALtask_t t, double *xt, double *ystd, double *zst,
                             const double *x0, const double *y0, int method,
-                            double *dray, double *pray, const IpmQpRow *original_rows)
+                            double *dray, double *pray, const IpmQpCheck *qp_check)
 {
     if (method == 2)
         return std_status(ipm_solve_std_csc(Aptr, Arow, Aval, m, n, b, c,
@@ -471,7 +471,7 @@ static int solve_std_routed_impl(const int *Aptr, const int *Arow, const double 
         }
         return std_status(ipm_solve_qp_csc_checked(Aptr, Arow, Aval, Qptr, Qrow, Qval, m, n, b, c,
                                 t->tol_qo_gap, t->tol_qo_pfeas, t->tol_qo_dfeas,
-                                iter_cap(t->max_iter_intpnt), xt, ystd, zst, x0, y0, original_rows), method);
+                                iter_cap(t->max_iter_intpnt), xt, ystd, zst, x0, y0, qp_check), method);
     }
     if (method == 1) {
         if (Qptr && t->intpnt_max_cor < 0 &&
@@ -481,7 +481,7 @@ static int solve_std_routed_impl(const int *Aptr, const int *Arow, const double 
              small_qp_condensable(Aptr, Arow, Aval, Qptr, Qrow, Qval, m, n))) {
             int st = ipm_solve_qp_csc_checked(Aptr, Arow, Aval, Qptr, Qrow, Qval, m, n, b, c,
                                      t->tol_qo_gap, t->tol_qo_pfeas, t->tol_qo_dfeas,
-                                     iter_cap(t->max_iter_intpnt), xt, ystd, zst, x0, y0, original_rows);
+                                     iter_cap(t->max_iter_intpnt), xt, ystd, zst, x0, y0, qp_check);
             if (st == 0 || ipm_obj_cut_hit())
                 return std_status(st, method);
         }
@@ -565,7 +565,7 @@ static void *conc_worker(void *arg) {
     clock_t t0 = clock();
     j->status = solve_std_routed_checked(j->Aptr, j->Arow, j->Aval, j->Qptr, j->Qrow, j->Qval,
                                  j->m, j->n, j->b, j->c, j->t, j->xt, j->ystd, j->zst,
-                                 j->x0, j->y0, j->method, j->dray, j->pray, j->original_rows);
+                                 j->x0, j->y0, j->method, j->dray, j->pray, j->qp_check);
     j->elapsed = (double)(clock() - t0) / (double)CLOCKS_PER_SEC;
     return NULL;
 }
@@ -577,7 +577,7 @@ int solve_std_conc(const int *Aptr, const int *Arow, const double *Aval,
                           int m, int n, const double *b, const double *c, PRIMALtask_t t,
                           double *xt, double *ystd, double *zst,
                           const double *x0, const double *y0, double *dray, double *pray,
-                          const IpmQpRow *original_rows)
+                          const IpmQpCheck *qp_check)
 {
     double *xt2 = (double *)calloc((size_t)(n > 0 ? n : 1), sizeof(double));
     double *ys2 = (double *)calloc((size_t)(m > 0 ? m : 1), sizeof(double));
@@ -606,7 +606,7 @@ int solve_std_conc(const int *Aptr, const int *Arow, const double *Aval,
     j0.Aptr = Aptr; j0.Arow = Arow; j0.Aval = Aval; j0.Qptr = Qptr; j0.Qrow = Qrow; j0.Qval = Qval;
     j0.m = m; j0.n = n; j0.b = b; j0.c = c; j0.t = t;
     j0.xt = xt; j0.ystd = ystd; j0.zst = zst; j0.x0 = x0; j0.y0 = y0;
-    j0.original_rows = original_rows;
+    j0.qp_check = qp_check;
     j0.method = 0; j0.dray = dray; j0.pray = pray; j0.status = STD_MEMORY;
     j1 = j0; j1.xt = xt2; j1.ystd = ys2; j1.zst = zs2; j1.dray = dr2; j1.pray = pr2;
     j1.method = 1; j1.status = STD_MEMORY;

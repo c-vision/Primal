@@ -291,7 +291,7 @@ typedef struct {
     const int *Qptr, *Qrow; const double *Qval;
     int m, n; const double *b, *c; PRIMALtask_t t;
     double *xt, *ystd, *zst; const double *x0, *y0;
-    const IpmQpRow *original_rows;
+    const IpmQpCheck *qp_check;
     int method; double *dray, *pray; int status; double elapsed;
 } ConcJob;
 typedef struct { int n; int *idx; int *bkc; double *blc, *buc; } SavedRows;
@@ -471,7 +471,7 @@ int solve_std_conc(const int *Aptr, const int *Arow, const double *Aval,
                           int m, int n, const double *b, const double *c, PRIMALtask_t t,
                           double *xt, double *ystd, double *zst,
                           const double *x0, const double *y0, double *dray, double *pray,
-                          const IpmQpRow *original_rows);
+                          const IpmQpCheck *qp_check);
 /* Solves one standard form on the route chosen by std_route_method. */
 int solve_std_routed(const int *Aptr, const int *Arow, const double *Aval,
                             const int *Qptr, const int *Qrow, const double *Qval,
@@ -484,7 +484,7 @@ int solve_std_routed_checked(const int *Aptr, const int *Arow, const double *Ava
                             int m, int n, const double *b, const double *c,
                             PRIMALtask_t t, double *xt, double *ystd, double *zst,
                             const double *x0, const double *y0, int method,
-                            double *dray, double *pray, const IpmQpRow *original_rows);
+                            double *dray, double *pray, const IpmQpCheck *qp_check);
 /* Chooses the solver route for a standard form from its class and size. */
 int std_route_method(int hasQ, int m, int n, int nnzA, int nnzQ, PRIMALtask_t t);
 /* Computes Q x for the task's quadratic objective into out. */
