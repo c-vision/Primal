@@ -219,9 +219,9 @@ Un tempo preceduto da ≈ viene da una sola prova di copertura.
 
 | Esito | Primal | HiGHS |
 |---|---:|---:|
-| Ottimo verificato | 131 | 30 |
+| Ottimo verificato | 134 | 30 |
 | KKT fuori tolleranza | 0 | 73 |
-| Limite iterazioni | 7 | 0 |
+| Limite iterazioni | 4 | 0 |
 | Limite 60 s | 0 | 14 |
 | Lettura | 0 | 3 |
 | Modello diverso | 0 | 1 |
@@ -294,9 +294,17 @@ Due ulteriori recuperi del **2026-12-15** portano la copertura a **131/138**.
 `QE226` usa il recupero dei prezzi dei bound in ordine inverso delle
 deduzioni. `QSCFXM2` converge con una ripartenza che rafforza la
 regolarizzazione delle uguaglianze. Entrambi passano tre prove
-seriali a `1e-8`, 60 s e 8 GiB. I sette casi residui raggiungono
-il limite di iterazioni.
+seriali a `1e-8`, 60 s e 8 GiB. Quel giro lasciava sette casi
+al limite di iterazioni.
 [Recupero dei prezzi](algorithms/presolve.md#redundant-rows-and-bound-tightening)
+
+Un'ulteriore verifica del **2026-12-15** porta la copertura a **134/138**.
+Dopo uno stallo del QP sparso, Primal può ricostruire la forma
+standard senza equilibratura di righe e colonne. `QRECIPE`,
+`QSCFXM3` e `QPILOTNO` passano tre prove a `1e-8` con lo
+stesso budget complessivo di iterazioni, 60 s e 8 GiB.
+Restano al limite di iterazioni `QCAPRI`, `QGFRDXPN`, `STADAT1`
+e `STADAT3`.
 
 ### Esiti delle 138 istanze
 
@@ -399,15 +407,15 @@ il limite di iterazioni.
 | `QPCBOEI1` | Ottimo verificato | KKT fuori tolleranza | `1.78e-11` | `2.78e-08` | ≈5.9948 | — |
 | `QPCBOEI2` | Ottimo verificato | KKT fuori tolleranza | `2.55e-09` | `4.40e-08` | 3.520 | — |
 | `QPCSTAIR` | Ottimo verificato | Limite 60 s | `1.88e-09` | — | 84.051 | — |
-| `QPILOTNO` | Limite iterazioni | Errore solver | — | — | — | — |
+| `QPILOTNO` | Ottimo verificato | Errore solver | `2.75e-10` | — | 4358.6 | — |
 | `QPTEST` | Ottimo verificato | KKT fuori tolleranza | `1.61e-12` | `1.50e-08` | ≈0.043791 | — |
-| `QRECIPE` | Limite iterazioni | KKT fuori tolleranza | — | `4.84e-06` | — | — |
+| `QRECIPE` | Ottimo verificato | KKT fuori tolleranza | `2.74e-09` | `4.84e-06` | 10.677 | — |
 | `QSC205` | Ottimo verificato | KKT fuori tolleranza | `2.54e-10` | `3.69e-07` | 1.940 | — |
 | `QSCAGR25` | Ottimo verificato | Errore solver | `2.33e-10` | — | ≈24.931 | — |
 | `QSCAGR7` | Ottimo verificato | KKT fuori tolleranza | `9.09e-13` | `6.36e-07` | 0.72033 | — |
 | `QSCFXM1` | Ottimo verificato | KKT fuori tolleranza | `1.04e-09` | `3.64e-06` | 199.65 | — |
 | `QSCFXM2` | Ottimo verificato | KKT fuori tolleranza | `5.82e-11` | `4.13e-06` | 194.59 | — |
-| `QSCFXM3` | Limite iterazioni | KKT fuori tolleranza | — | `5.47e-06` | — | — |
+| `QSCFXM3` | Ottimo verificato | KKT fuori tolleranza | `1.31e-11` | `5.47e-06` | 702.54 | — |
 | `QSCORPIO` | Ottimo verificato | Ottimo verificato | `3.30e-09` | `2.89e-09` | **0.86692** | 1.95 |
 | `QSCRS8` | Ottimo verificato | KKT fuori tolleranza | `7.96e-09` | `2.50e-05` | 81.449 | — |
 | `QSCSD1` | Ottimo verificato | KKT fuori tolleranza | `6.59e-09` | `1.30e-08` | ≈2.489 | — |

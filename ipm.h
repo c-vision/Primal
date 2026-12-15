@@ -82,6 +82,8 @@ typedef struct {
     const IpmQpRow *rows;
     int (*accept)(void *context, const double *x, const double *y);
     void *context;
+    int *remaining_iterations;
+    int try_unscaled;
 } IpmQpCheck;
 int ipm_solve_qp_csc_checked(const int *Aptr, const int *Arow, const double *Aval,
                      const int *Qptr, const int *Qrow, const double *Qval,

@@ -217,7 +217,7 @@ static int qp_stop_original(void *context, const double *xt, const double *ystd)
 /* Route the task to the engine selected by its model shape (MIP, SDP, conic,
  * QP or LP/QP), after validating ranged bounds and preparing the solve
  * buffers. Returns the engine's result code. */
-PRIMALrescodee opt_routes(PRIMALtask_t t) {
+static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *remaining) {
     if (!t) return PRIMAL_RES_ERR_NULL;
     int nvar = t->numvar, ncon = t->numcon;
     int s = (t->sense == PRIMAL_OPTIMIZE_MAXIMIZE) ? -1 : 1;
@@ -342,7 +342,7 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         return rcon;
     }
 
-    if (t->has_qobj && qp_working_set(t, s)) return PRIMAL_RES_OK;
+    if (equilibrate && t->has_qobj && qp_working_set(t, s)) return PRIMAL_RES_OK;
 
     /* min-form internal data */
     double *ci = (double *)malloc((size_t)(nvar > 0 ? nvar : 1) * sizeof(double));
@@ -418,7 +418,7 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         free(ptr); free(sub); free(aval);
         return PRIMAL_RES_ERR_ALLOC;
     }
-    if (t->scaling) {
+    if (equilibrate && t->scaling) {
         scale_equilibrate(nvar, ncon, ptr, sub, aval, lc, uc, lx, ux, ci, NULL, rs, ds);
     } else {
         for (int i = 0; i < ncon; i++) rs[i] = 1.0;
@@ -476,6 +476,14 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
     }
     int method = std_route_method(hasQ, msolve, nsolve, hasQ ? As_ptr[nsolve] : 0,
                                   Qs_ptr ? Qs_ptr[nsolve] : 0, t);
+    int try_unscaled = equilibrate && t->scaling && method == 3 &&
+        t->optimizer == PRIMAL_OPTIMIZER_FREE && !t->has_warm && !t->cbfn && !t->progcb;
+    if (try_unscaled) {
+        int scaled = 0;
+        for (int i = 0; i < ncon; i++) scaled |= rs[i] != 1.0;
+        for (int j = 0; j < nvar; j++) scaled |= ds[j] != 1.0;
+        try_unscaled = scaled;
+    }
 
     /* warm start: map the user (x,y) into the std space for the IPM */
     double *x0 = NULL, *y0 = NULL;
@@ -592,7 +600,11 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         if (hasQ && sf->m > 0) {
             rows = qp_original_rows(t, sf, rs, ds, bt_ux);
             post.work = malloc(((size_t)3*nvar+(size_t)2*ncon)*sizeof(*post.work));
-            check = (IpmQpCheck){ rows, qp_stop_original, &post };
+            check = (IpmQpCheck){
+                .rows = rows, .accept = qp_stop_original, .context = &post,
+                .remaining_iterations = (method == 3 || !equilibrate) ? remaining : NULL,
+                .try_unscaled = try_unscaled
+            };
         }
         if (hasQ && sf->m > 0 && (!rows || !post.work)) status = STD_MEMORY;
         else if (t->num_threads > 1 && (method == 0 || method == 1))
@@ -639,6 +651,10 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
     free(yray); free(xray);
 
     if (status != STD_OPT) {
+        int retry = status == STD_STALLED && try_unscaled &&
+            *remaining < iter_cap(t->max_iter_intpnt) && *remaining >= 24 &&
+            !ipm_obj_cut_hit() &&
+            (t->opt_deadline < 0.0 || (double)clock() < t->opt_deadline);
         /* Not optimal: report the status the measurement leaves behind; the
          * duals of a problem with no optimum are not meaningful. No point is
          * published -- has_sol stays down, so getxx/getprimalobj/the infeasibility
@@ -654,11 +670,12 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         /* a verdict without its vector stays readable in getprosta (primal.h) */
         if (status == STD_INFEASIBLE && !t->has_dray) t->prosta = PRIMAL_PRO_STA_PRIM_INFEAS;
         else if (status == STD_UNBOUNDED && !t->has_pray) t->prosta = PRIMAL_PRO_STA_DUAL_INFEAS;
-        tlog(t, status == STD_INFEASIBLE ? (t->has_dray ? "primal infeasible\n"
-                                                        : "primal infeasible (ray not certified)\n")
-              : status == STD_UNBOUNDED ? (t->has_pray ? "dual infeasible (unbounded)\n"
-                                                       : "dual infeasible (ray not certified)\n")
-              : status == STD_MEMORY ? "out of memory\n" : "iteration limit\n");
+        if (!retry)
+            tlog(t, status == STD_INFEASIBLE ? (t->has_dray ? "primal infeasible\n"
+                                                            : "primal infeasible (ray not certified)\n")
+                  : status == STD_UNBOUNDED ? (t->has_pray ? "dual infeasible (unbounded)\n"
+                                                           : "dual infeasible (ray not certified)\n")
+                  : status == STD_MEMORY ? "out of memory\n" : "iteration limit\n");
         free(xt); free(ystd); free(zst); free(rs); free(ds);
         stdform_free(sf); free(ptr); free(sub); free(aval); free(sqv);
         free(bt_lorow); free(bt_uprow); free(bt_locoef); free(bt_upcoef); free(bt_lx); free(bt_ux);
@@ -666,6 +683,10 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
         if (status == STD_INFEASIBLE) return PRIMAL_RES_ERR_INFEASIBLE;
         if (status == STD_UNBOUNDED) return PRIMAL_RES_ERR_UNBOUNDED;
         if (status == STD_MEMORY) return PRIMAL_RES_ERR_ALLOC;
+        if (retry) {
+            tlog(t, "retrying sparse QP without equilibration\n");
+            return opt_routes_impl(t, 0, remaining);
+        }
         return PRIMAL_RES_TRM_MAX_ITER;
     }
 
@@ -743,6 +764,11 @@ PRIMALrescodee opt_routes(PRIMALtask_t t) {
     stdform_free(sf);
     free(ptr); free(sub); free(aval); free(sqv);
     return PRIMAL_RES_OK;
+}
+
+PRIMALrescodee opt_routes(PRIMALtask_t t) {
+    int remaining = t ? iter_cap(t->max_iter_intpnt) : 0;
+    return opt_routes_impl(t, 1, &remaining);
 }
 
 /* =====================================================================

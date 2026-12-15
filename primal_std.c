@@ -443,6 +443,12 @@ static int small_qp_sparse_kkt(const int *Ap, const int *Qp, int m, int n) {
            2.0*Qp[n] <= 0.3*n*(n+1);
 }
 
+static int qp_iter_budget(PRIMALtask_t t, const IpmQpCheck *check)
+{
+    return check && check->remaining_iterations ? *check->remaining_iterations :
+           iter_cap(t->max_iter_intpnt);
+}
+
 /* Body of solve_std_routed: runs the engine named by method (0 tableau
  * simplex, 1 dense IPM, 2 sparse LP IPM, 3 sparse QP IPM, 4 dual simplex from
  * a crash basis) and returns its STD_* status. */
@@ -465,7 +471,7 @@ static int solve_std_routed_impl(const int *Aptr, const int *Arow, const double 
             if (!dA || !dQ) { free(dA); free(dQ); return STD_MEMORY; }
             int st = ipm_solve_std(dA, dQ, m, n, b, c,
                                    t->tol_qo_gap, t->tol_qo_pfeas, t->tol_qo_dfeas,
-                                   iter_cap(t->max_iter_intpnt), xt, ystd, zst, x0, y0);
+                                   qp_iter_budget(t, qp_check), xt, ystd, zst, x0, y0);
             free(dA); free(dQ);
             return std_status(st, method);
         }
@@ -485,6 +491,7 @@ static int solve_std_routed_impl(const int *Aptr, const int *Arow, const double 
             if (st == 0 || ipm_obj_cut_hit())
                 return std_status(st, method);
         }
+        if (Qptr && qp_iter_budget(t, qp_check) <= 0) return STD_STALLED;
         double *dA = csc_to_dense(Aptr, Arow, Aval, m, n);
         double *dQ = Qptr ? qcsc_to_dense(Qptr, Qrow, Qval, n) : NULL;
         if (!dA || (Qptr && !dQ)) { free(dA); free(dQ); return STD_MEMORY; }
@@ -494,7 +501,7 @@ static int solve_std_routed_impl(const int *Aptr, const int *Arow, const double 
         int st = Qptr
             ? ipm_solve_std(dA, dQ, m, n, b, c,
                             t->tol_qo_gap, t->tol_qo_pfeas, t->tol_qo_dfeas,
-                            iter_cap(t->max_iter_intpnt), xt, ystd, zst, x0, y0)
+                            qp_iter_budget(t, qp_check), xt, ystd, zst, x0, y0)
             : ipm_solve_std(dA, dQ, m, n, b, c,
                             t->tol_gap, t->tol_pfeas, t->tol_dfeas,
                             iter_cap(t->max_iter_intpnt), xt, ystd, zst, x0, y0);

@@ -164,6 +164,14 @@ For an augmented system with at most 3,000 rows, the solver can try
 the orthant center once more with an equality shift of at least
 $10^{-8}$ if the preceding attempt stalls. The larger shift stabilizes
 the direction solve. Acceptance still uses the original model.
+When the automatic sparse route stalls with some iteration budget
+left, PRIMAL can rebuild the standard form without row and column
+equilibration and retry. Above 2,500 total rows and columns, it can
+use this alternative before a fourth equilibrated attempt. Each
+sparse iteration is charged to the same budget and both forms use
+the task deadline and tolerance. This matters because equilibration
+changes the KKT conditioning and the starting point even though
+both forms represent the same QP.
 
 The sparse IPM also checks primal row feasibility in the units of the
 original model. For an inequality it removes the slack contribution

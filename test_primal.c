@@ -24551,7 +24551,7 @@ static void test_t360(void) {
     const double a[] = {0.0625,0.0625}, q[] = {1.0,1.0};
     const double b[] = {0.015625}, c[] = {-20.0,3.0};
     const IpmQpRow row = {0.0625*1e-8, -1, 1};
-    const IpmQpCheck original = { &row, NULL, NULL };
+    const IpmQpCheck original = { .rows = &row };
     double x[2] = {0}, y = 0.0, z[2] = {0};
     check(ipm_solve_qp_csc_checked(ap,ai,a,ap,qi,q,1,2,b,c,
                                    1e-8,1e-8,1e-8,50,x,&y,z,NULL,NULL,&original) == 0,
@@ -24677,8 +24677,11 @@ static void test_t364(void) {
     const int ap[] = {0,1,2}, ai[] = {0,0}, qi[] = {0,1};
     const double a[] = {1.0,1.0}, q[] = {1.0,1.0}, b[] = {1.0}, c[] = {0.0,0.0};
     double x[2] = {0}, y[1] = {0}, z[2] = {0};
-    int checked = 0;
-    const IpmQpCheck original = { NULL, qp_check_second_candidate, &checked };
+    int checked = 0, remaining = 50;
+    const IpmQpCheck original = {
+        .accept = qp_check_second_candidate, .context = &checked,
+        .remaining_iterations = &remaining
+    };
     check(ipm_solve_qp_csc_checked(ap,ai,a,ap,qi,q,1,2,b,c,1e-8,1e-8,1e-8,50,
                                    x,y,z,NULL,NULL,&original) == 0,
           "continues to a candidate satisfying the original check");
@@ -24687,6 +24690,11 @@ static void test_t364(void) {
           fabs(y[0]-0.5) <= 1e-8 && fabs(z[0])+fabs(z[1]) <= 1e-8,
           "known primal-dual point");
     check(fabs(0.5*(x[0]*x[0]+x[1]*x[1])-0.25) <= 1e-8,"known objective");
+    check(remaining > 0 && remaining < 50,"deducted iterations from the shared budget");
+    remaining = 1;
+    check(ipm_solve_qp_csc_checked(ap,ai,a,ap,qi,q,1,2,b,c,1e-8,1e-8,1e-8,50,
+                                   x,y,z,NULL,NULL,&original) != 0 && remaining == 0,
+          "next solve honors the shared budget before returning");
 }
 
 static void test_t365(void) {

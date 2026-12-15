@@ -1695,6 +1695,8 @@ int ipm_solve_qp_csc_checked(const int *Aptr, const int *Arow, const double *Ava
 {
     if (n <= 0) return IPM_OPTIMAL;
     if (m <= 0) return IPM_MAXITER;
+    int *remaining = check ? check->remaining_iterations : NULL;
+    if (remaining && *remaining < max_iter) max_iter = *remaining;
     int nnzA = Aptr[n], nnzQ = Qptr[n];
     double *rp   = (double *)calloc((size_t)m, sizeof(double));
     double *rd   = (double *)calloc((size_t)n, sizeof(double));
@@ -2131,7 +2133,9 @@ legacy:
     }
     /* Moderately sized systems can also try the orthant center with
      * stronger equality regularization if the first center stalls. */
-    if ((restart_count < 2 || (restart_count == 2 && m <= 3000 && direct.factor)) &&
+    int prefer_unscaled = check && check->try_unscaled && (long long)n+m > 2500;
+    if ((restart_count < 2 ||
+         (restart_count == 2 && m <= 3000 && direct.factor && !prefer_unscaled)) &&
         (status == IPM_SINGULAR || status == IPM_MAXITER) &&
         max_iter-iterations >= 24 && !ipm_past_deadline() && !g_obj_cut_hit) {
         /* Try the augmented factor on moderately sized sparse problems
@@ -2144,6 +2148,7 @@ legacy:
             fprintf(stderr, "spqp coupled retry %d at %d\n", restart_count, iterations);
         goto restart;
     }
+    if (remaining) *remaining -= iterations;
     IPMQP_FREE();
 #undef IPMQP_FREE
     return status;
