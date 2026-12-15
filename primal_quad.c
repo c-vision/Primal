@@ -1160,19 +1160,225 @@ done:
     return solved;
 }
 
+static int qp_positive_diagonal(PRIMALtask_t t, int sense, double *inverse)
+{
+    int n = t->numvar;
+    if (t->qt_n != n) return 0;
+    for (int k = 0; k < n; k++) {
+        int j = t->qt_j[k];
+        double q = sense*t->qt_v[k];
+        if (t->qt_i[k] != j || inverse[j] != 0.0 || !(q > 0.0) || !isfinite(q)) return 0;
+        inverse[j] = 1.0/q;
+        if (!(inverse[j] > 0.0) || !isfinite(inverse[j])) return 0;
+    }
+    return 1;
+}
+
+enum { QP_MIN_NORM_ROWS = 8, QP_LAZY_ROW_MAX = 32768 };
+
+/* Opposite of the dual for x >= 0, A x = b, and diagonal Q. */
+/* Curvature remainder relative to the directional derivative. This keeps
+ * Armijo's test meaningful when the dual objective rounds to the same value. */
+static double qp_min_norm_remainder(int m, int n, const double *A,
+                                    const double *inv, const double *y,
+                                    const double *dy, double step)
+{
+    double remainder = 0.0;
+    for (int j = 0; j < n; j++) {
+        const double *a = A+(size_t)j*m;
+        double old = dvec_dot(m,a,y), delta = step*dvec_dot(m,a,dy);
+        double next = old+delta;
+        if (old > 0.0)
+            remainder += inv[j]*(next >= 0.0 ? 0.5*delta*delta : old*(0.5*old-next));
+        else if (next > 0.0)
+            remainder += 0.5*inv[j]*next*next;
+    }
+    return remainder;
+}
+
+static int qp_min_norm_equalities(PRIMALtask_t t, int sense, int limit)
+{
+    int n = t->numvar, nr = t->numcon, m = 0, solved = 0;
+    if (n < 16 || nr > 2*QP_MIN_NORM_ROWS || t->qt_n != n) return 0;
+    int map[2*QP_MIN_NORM_ROWS], row[QP_MIN_NORM_ROWS];
+    double b[QP_MIN_NORM_ROWS], scale[QP_MIN_NORM_ROWS] = {0};
+    double y[QP_MIN_NORM_ROWS] = {0}, dy[QP_MIN_NORM_ROWS];
+    for (int i = 0; i < nr; i++) {
+        map[i] = -1;
+        if (t->bkc[i] == PRIMAL_BK_FR) continue;
+        if (m == QP_MIN_NORM_ROWS || t->bkc[i] != PRIMAL_BK_FX || !isfinite(t->blc[i])) return 0;
+        map[i] = m;
+        row[m++] = i;
+    }
+    if (!m) return 0;
+    for (int j = 0; j < n; j++)
+        if (t->bkx[j] != PRIMAL_BK_LO || t->blx[j] != 0.0 || t->c[j] != 0.0) return 0;
+    double *work = calloc((size_t)n*(m+2)+nr,sizeof(*work));
+    DMat *H = dmat_new(m,m);
+    if (!work || !H) goto done;
+    double *A = work, *inv = A+(size_t)n*m, *x = inv+n, *dual = x+n;
+    if (!qp_positive_diagonal(t,sense,inv)) goto done;
+    for (int j = 0; j < n; j++) {
+        const Col *col = &t->cols[j];
+        double *a = A+(size_t)j*m;
+        for (int k = 0; k < col->nz; k++) {
+            int i = map[col->sub[k]];
+            if (i >= 0) a[i] += col->val[k];
+        }
+        for (int i = 0; i < m; i++) scale[i] = fmax(scale[i],fabs(a[i]));
+    }
+    for (int i = 0; i < m; i++) {
+        if (!(scale[i] > 0.0) || !isfinite(scale[i])) goto done;
+        b[i] = t->blc[row[i]]/scale[i];
+    }
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < m; i++) A[(size_t)j*m+i] /= scale[i];
+    double tol = fmin(1e-8,t->tol_qo_pfeas);
+    for (int it = 0; it < limit; it++) {
+        if (t->opt_deadline >= 0.0 && (double)clock() >= t->opt_deadline) break;
+        for (int i = 0; i < m; i++) {
+            dy[i] = b[i];
+            memset(H->v[i],0,(size_t)(i+1)*sizeof(double));
+        }
+        for (int j = 0; j < n; j++) {
+            const double *a = A+(size_t)j*m;
+            double aTy = dvec_dot(m,a,y);
+            x[j] = fmax(0.0,aTy)*inv[j];
+            if (aTy < 0.0) continue;
+            for (int i = 0; i < m; i++) {
+                dy[i] -= a[i]*x[j];
+                double ia = a[i]*inv[j];
+                for (int k = 0; k <= i; k++) H->v[i][k] += ia*a[k];
+            }
+        }
+        int feasible = 1;
+        for (int i = 0; i < m; i++)
+            if (!(fabs(dy[i]*scale[i]) <= 0.25*tol)) feasible = 0;
+        if (feasible) {
+            for (int i = 0; i < m; i++) dual[row[i]] = -y[i]/scale[i];
+            solved = qp_face_publish(t,sense,x,dual);
+            break;
+        }
+        double descent[QP_MIN_NORM_ROWS];
+        memcpy(descent,dy,(size_t)m*sizeof(double));
+        if (dmat_cholesky(H,m)) break;
+        dmat_chol_solve(H,dy,m);
+        double decrease = dvec_dot(m,descent,dy);
+        if (!(decrease > 0.0) || !isfinite(decrease)) break;
+        double step = 1.0;
+        while (step >= 1e-8) {
+            if (qp_min_norm_remainder(m,n,A,inv,y,dy,step) <= (1.0-1e-4)*step*decrease) break;
+            step *= 0.5;
+        }
+        if (step < 1e-8) break;
+        for (int i = 0; i < m; i++) y[i] += step*dy[i];
+    }
+done:
+    dmat_free(H);
+    free(work);
+    return solved;
+}
+
+/* A large pool of one-sided rows on a small free diagonal QP. Keep only
+ * the binding rows in the dual factor and separate in the original model. */
+static int qp_free_diagonal_rows(PRIMALtask_t t, int sense, int budget)
+{
+    int n = t->numvar, m = t->numcon, solved = 0;
+    if (n > QP_DIAGONAL_MAX || m <= QP_FACE_MAX || m > QP_LAZY_ROW_MAX || t->qt_n != n) return 0;
+    double inv[QP_DIAGONAL_MAX] = {0}, base[QP_DIAGONAL_MAX], x[QP_DIAGONAL_MAX];
+    if (!qp_positive_diagonal(t,sense,inv)) return 0;
+    for (int j = 0; j < n; j++) {
+        if (t->bkx[j] != PRIMAL_BK_FR) return 0;
+        base[j] = -sense*t->c[j]*inv[j];
+    }
+    for (int i = 0; i < m; i++)
+        if (t->bkc[i] != PRIMAL_BK_LO && t->bkc[i] != PRIMAL_BK_UP &&
+            t->bkc[i] != PRIMAL_BK_FR) return 0;
+
+    double *G = calloc((size_t)m*n,sizeof(*G)), *dual = calloc((size_t)m,sizeof(*dual));
+    DMat *H = dmat_new(n+1,n+1);
+    if (!G || !dual || !H) goto done;
+    for (int j = 0; j < n; j++) {
+        const Col *col = &t->cols[j];
+        for (int k = 0; k < col->nz; k++) {
+            int i = col->sub[k];
+            double sign = t->bkc[i] == PRIMAL_BK_UP ? -1.0 : 1.0;
+            G[(size_t)i*n+j] += sign*col->val[k];
+        }
+    }
+    int rows[QP_DIAGONAL_MAX+1], count = 0;
+    double u[QP_DIAGONAL_MAX+1] = {0}, v[QP_DIAGONAL_MAX+1];
+    double tol = fmin(1e-10, t->tol_qo_pfeas);
+    for (int it = 0; it < budget; it++) {
+        if (t->opt_deadline >= 0.0 && (double)clock() >= t->opt_deadline) break;
+        for (int k = 0; k < count; k++) {
+            int i = rows[k];
+            const double *a = G+(size_t)i*n;
+            double b = t->bkc[i] == PRIMAL_BK_UP ? -t->buc[i] : t->blc[i];
+            v[k] = b-dvec_dot(n,a,base);
+            for (int l = 0; l <= k; l++) {
+                const double *g = G+(size_t)rows[l]*n;
+                double h = 0.0;
+                for (int j = 0; j < n; j++) h += a[j]*inv[j]*g[j];
+                H->v[k][l] = h;
+            }
+        }
+        if (dmat_cholesky(H,count)) break;
+        dmat_chol_solve(H,v,count);
+        int leaving = -1;
+        double step = 1.0;
+        for (int k = 0; k < count; k++) if (v[k] < 0.0) {
+            double a = u[k]/(u[k]-v[k]);
+            if (a <= step) { step = a; leaving = k; }
+        }
+        if (leaving >= 0) {
+            for (int k = 0; k < count; k++) u[k] = fmax(0.0,u[k]+step*(v[k]-u[k]));
+            for (int k = leaving; k+1 < count; k++) { rows[k] = rows[k+1]; u[k] = u[k+1]; }
+            count--;
+            continue;
+        }
+        memcpy(u,v,(size_t)count*sizeof(*u));
+        for (int j = 0; j < n; j++) {
+            double q = 0.0;
+            for (int k = 0; k < count; k++) q += G[(size_t)rows[k]*n+j]*u[k];
+            x[j] = base[j]+inv[j]*q;
+        }
+        int entering = -1;
+        double worst = tol;
+        for (int i = 0; i < m; i++) {
+            if (t->bkc[i] == PRIMAL_BK_FR) continue;
+            double b = t->bkc[i] == PRIMAL_BK_UP ? -t->buc[i] : t->blc[i];
+            double infeas = b-dvec_dot(n,G+(size_t)i*n,x);
+            if (infeas > worst) { worst = infeas; entering = i; }
+        }
+        if (entering < 0) {
+            for (int k = 0; k < count; k++) {
+                int i = rows[k];
+                dual[i] = t->bkc[i] == PRIMAL_BK_UP ? u[k] : -u[k];
+            }
+            solved = qp_face_publish(t,sense,x,dual);
+            break;
+        }
+        if (count >= n) break;
+        int duplicate = 0;
+        for (int k = 0; k < count; k++) if (rows[k] == entering) duplicate = 1;
+        if (duplicate) break;
+        rows[count] = entering;
+        u[count++] = 0.0;
+    }
+done:
+    dmat_free(H);
+    free(G);
+    free(dual);
+    return solved;
+}
+
 /* Dual of a small diagonal QP after expressing finite sides as rows. */
 static int qp_diagonal_inequalities(PRIMALtask_t t, int sense, int limit)
 {
     int n = t->numvar, nr = t->numcon;
-    if (t->qt_n != n) return 0;
     double inverse[QP_DIAGONAL_MAX] = {0};
-    for (int k = 0; k < n; k++) {
-        int j = t->qt_j[k];
-        double diag = sense*t->qt_v[k];
-        if (t->qt_i[k] != j || inverse[j] || !(diag > 0.0) || !isfinite(diag)) return 0;
-        inverse[j] = 1.0/diag;
-        if (!isfinite(inverse[j])) return 0;
-    }
+    if (!qp_positive_diagonal(t,sense,inverse)) return 0;
     int lower[2*QP_FACE_MAX], upper[2*QP_FACE_MAX];
     double rhs[QP_FACE_MAX];
     int m = 0;
@@ -1729,6 +1935,14 @@ int qp_working_set(PRIMALtask_t t, int sense)
     }
     if (qp_absolute_epigraph(t, sense, limit < 128 ? limit : 128)) {
         tlog(t, "optimal solution found (absolute-value QP splitting)\n");
+        return 1;
+    }
+    if (qp_min_norm_equalities(t, sense, limit < 32 ? limit : 32)) {
+        tlog(t, "optimal solution found (diagonal equality QP)\n");
+        return 1;
+    }
+    if (qp_free_diagonal_rows(t, sense, limit < 128 ? limit : 128)) {
+        tlog(t, "optimal solution found (diagonal QP with row separation)\n");
         return 1;
     }
     if (nr > 2*QP_FACE_MAX || t->optimizer_max_time >= 0.0) return 0;

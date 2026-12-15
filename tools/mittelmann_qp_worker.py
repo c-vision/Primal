@@ -71,6 +71,74 @@ def read_highs(path, *, fixed_mps=False):
     return highs, qp, elapsed
 
 
+def restore_fixed_coefficients(path, qp):
+    """Read the fixed-column A/Q independently of the solver-side filter."""
+    rows = {name: i for i, name in enumerate(qp.row_names)}
+    cols = {name: j for j, name in enumerate(qp.col_names)}
+    sections = {"ROWS", "COLUMNS", "RHS", "RANGES", "BOUNDS", "QUADOBJ"}
+    section, objective = "", None
+    a, q = [], []
+    m, n = qp.A.shape
+    cost = np.zeros(n)
+    with path.open() as source:
+        for line in source:
+            if not line.strip() or line.startswith("*"):
+                continue
+            if not line[0].isspace():
+                section = line.split()[0]
+                if section == "ENDATA":
+                    break
+                if section not in sections and section != "NAME":
+                    raise ValueError(f"Unsupported fixed QPS section {section}")
+                continue
+            if section == "ROWS" and line[1:3].strip() == "N":
+                if objective is not None:
+                    raise ValueError("Expected a single fixed QPS objective row")
+                objective = line[4:12].strip()
+            if section not in ("COLUMNS", "QUADOBJ"):
+                continue
+            col = line[4:12].strip()
+            if col not in cols:
+                raise ValueError(f"Unknown fixed QPS column {col!r}")
+            j = cols[col]
+            for name_field, value_field in ((slice(14, 22), slice(24, 36)),
+                                            (slice(39, 47), slice(49, 61))):
+                name, value = line[name_field].strip(), line[value_field].strip()
+                if not name and not value:
+                    continue
+                v = float(value.replace("D", "E").replace("d", "e"))
+                if not math.isfinite(v):
+                    raise ValueError("Nonfinite fixed QPS coefficient")
+                if section == "QUADOBJ" and name in cols:
+                    q.append((cols[name], j, v))
+                elif section == "COLUMNS" and name == objective:
+                    cost[j] += v
+                elif section == "COLUMNS" and name in rows:
+                    a.append((rows[name], j, v))
+                else:
+                    raise ValueError(f"Unknown fixed QPS row or Hessian index {name!r}")
+
+    def matrix(terms, shape):
+        if not terms:
+            return sp.csc_matrix(shape)
+        i, j, values = zip(*terms)
+        return sp.csc_matrix((values, (i, j)), shape=shape)
+
+    if objective is None or section != "ENDATA" or not np.array_equal(cost, qp.c):
+        raise ValueError("Fixed QPS objective or file terminator does not match")
+    counts = {}
+    for key, original in (("A", matrix(a, (m, n))), ("Q", symmetric(matrix(q, (n, n))))):
+        original.eliminate_zeros()
+        filtered = getattr(qp, key)
+        dropped = (original - filtered).tocoo()
+        if (np.any(abs(dropped.data) > 1e-9)
+                or (dropped.nnz and np.any(np.asarray(filtered[dropped.row, dropped.col])))):
+            raise ValueError(f"Fixed QPS differs in {key} beyond HiGHS coefficient filtering")
+        counts[f"restored_{key.lower()}_nnz"] = dropped.nnz
+        setattr(qp, key, original)
+    return counts
+
+
 INT, REAL, HANDLE = C.c_int, C.c_double, C.c_void_p
 IP, RP, HP = C.POINTER(INT), C.POINTER(REAL), C.POINTER(HANDLE)
 INTS = np.ctypeslib.ndpointer(dtype=np.intc, ndim=1, flags="C_CONTIGUOUS")
@@ -373,14 +441,19 @@ def main():
     arg.add_argument("--limit", type=float)
     arg.add_argument("--tol", type=float, required=True)
     arg.add_argument("--fixed-mps", action="store_true")
+    arg.add_argument("--preserve-coefficients", action="store_true")
     options = arg.parse_args()
     if options.fixed_mps and (options.library is None or not options.library.is_file()):
         arg.error("--fixed-mps requires a PRIMAL library for model comparison")
+    if options.preserve_coefficients and (not options.fixed_mps or options.solver != "primal"):
+        arg.error("--preserve-coefficients applies to fixed-format PRIMAL runs")
     result = dict(accepted=False)
     vectors = {}
     print("phase: reference_read", file=sys.stderr, flush=True)
     try:
         highs, qp, parse_s = read_highs(options.model, fixed_mps=options.fixed_mps)
+        if options.preserve_coefficients:
+            result.update(restore_fixed_coefficients(options.model, qp))
     except ValueError as error:
         result.update(status="read_error", detail=str(error))
     else:

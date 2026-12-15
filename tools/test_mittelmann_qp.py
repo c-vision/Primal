@@ -46,13 +46,13 @@ def main():
     with tempfile.TemporaryDirectory(dir=root) as scratch:
         scratch = Path(scratch)
 
-        def run(solver, name, model, deadline=5, memory_limit_mib=None):
+        def run(solver, name, model, deadline=5, memory_limit_mib=None, **read_options):
             base = scratch / f"{name}-{solver}"
             source = scratch / f"{name}.mps"
             source.write_text(model)
             result = run_worker(solver, source, base, library=args.library.resolve(strict=True),
                                 tol=1e-8, limit=3, wall_limit=deadline,
-                                memory_limit_mib=memory_limit_mib)
+                                memory_limit_mib=memory_limit_mib, **read_options)
             return result
 
         for solver in ("primal", "highs"):
@@ -69,6 +69,19 @@ def main():
             timeout = run(solver, "timeout", fixed, deadline=1e-6)
             assert timeout["status"] == "wall_timeout" and not timeout["accepted"], timeout
             print(f"{solver}: optimum, infeasibility certificate, read error and wall timeout passed")
+
+        fixed = FEASIBLE.replace(
+            "    X         COST      -4           LOW       1",
+            f"    {'X':8}  {'COST':8}  {'-4':12}   {'LOW':8}  1e-12",
+        ).replace(
+            "    RHS1      COST      -10          LOW       -1",
+            f"    {'RHS1':8}  {'COST':8}  {'-10':12}   {'LOW':8}  -1",
+        ).replace("QUADOBJ", "BOUNDS\n FX BND1      X         0\nQUADOBJ")
+        filtered = run("primal", "filtered", fixed, fixed_mps=True)
+        assert filtered["status"] == "validation_error" and "mismatch in A" in filtered["detail"], filtered
+        restored = run("primal", "restored", fixed, fixed_mps=True, preserve_coefficients=True)
+        assert restored["accepted"] and restored["restored_a_nnz"] == 1, restored
+        print("fixed QPS: original small coefficient restored and verified")
 
         if sys.platform == "darwin" or sys.platform.startswith("linux"):
             worker = scratch / "allocate.py"

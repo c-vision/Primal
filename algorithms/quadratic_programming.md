@@ -153,9 +153,13 @@ size and the exact complementarity diagonal when the augmented factor
 is available. On the retry, moderately sized sparse systems can use the
 augmented factor after a first attempt with the Schur complement. Large
 augmented systems can keep an equality shift of at least $10^{-8}$ on
-the retry. The same stopping tolerances, remaining iteration budget,
-and original deadline apply. Test T358 constructs a sparse QP with a
-known KKT point and checks recovery within 120 iterations.
+the retry. If that trajectory also stalls or its Newton system fails,
+the solver can keep the common step and start again at $x=z=\mathbf{1}$,
+$y=0$. This point is strictly positive even when the least-squares
+start puts some variables close to the boundary of the orthant. Each
+restart uses the remaining iteration and time budgets with the same
+stopping tolerances. Test T358 constructs a sparse QP with a known
+KKT point and checks recovery within 120 iterations.
 
 The sparse IPM also checks primal row feasibility in the units of the
 original model. For an inequality it removes the slack contribution
@@ -304,6 +308,58 @@ parallel to the row normal $(1,1)$ with multiplier 1. The constraint $x_1=3$
 is inactive. Analytic figure produced by
 [`figures/make_figures.c`](figures/make_figures.c) at `1f2ddee`, which checks the
 optimum, the objective and the multiplier against PRIMAL.*
+
+## Diagonal QPs with few active constraints
+
+For positive diagonal $Q$ with entries $q_j$, a nonnegative variable
+with no linear cost can be eliminated from the equality-constrained
+Lagrangian coordinate by coordinate. If $a_j$ is column $j$ of $A$
+and the Lagrangian includes $-y^T(Ax-b)$, then
+
+$$
+x_j(y)=\frac{\max(0,a_j^T y)}{q_j},
+\qquad
+\phi(y)=\frac12\sum_j\frac{\max(0,a_j^T y)^2}{q_j}-b^Ty .
+$$
+
+Minimizing the convex function $\phi$ solves the dual. Its gradient
+is $Ax(y)-b$. A Newton system uses the matrix
+$\sum_{j:\,a_j^T y\ge0} a_j a_j^T/q_j$. At a switching point where
+$a_j^Ty=0$, the implementation takes the curvature from the positive
+side. A backtracking step controls the objective decrease when a
+coordinate switches on or off. PRIMAL computes the change from the
+directional derivative and the curvature term, which avoids cancellation
+when the objective is large and successive values round to the same number.
+For $m$ equalities, building the Newton matrix costs $O(nm^2)$ and
+factoring it costs $O(m^3)$.
+
+For example, with $Q=I$ and rows $x_1-x_3=2$ and $x_2-x_3=3$, the
+dual solution is $y=(2,3)$. Its three column products are $2$, $3$
+and $-5$. They give $x=(2,3,0)$ and a lower-bound multiplier of $5$
+on the third coordinate. The primal and dual objectives agree at $6.5$.
+
+For free variables and a pool of one-sided rows, orient all rows as
+$Gx\ge h$. With the unconstrained minimizer $x_0=-Q^{-1}c$, a vector
+of nonnegative row prices $u$ gives $x=x_0+Q^{-1}G^Tu$. Restrict the
+dual quadratic to a working set $W$ and solve
+
+$$
+(G_WQ^{-1}G_W^T)u_W=h_W-G_Wx_0 .
+$$
+
+If a price would become negative, move toward the trial prices only
+as far as the first zero and remove that row. Otherwise form $x$ and
+scan all original rows for the greatest violation. Add that row to
+the working set and repeat. With $k$ retained rows and $m$ total
+rows the main costs are $O(nk^2+k^3)$ for the solve and $O(mn)$ for
+the row scan. A singular active system or an exhausted iteration
+budget returns control to the general QP solver.
+
+`qp_min_norm_equalities` and `qp_free_diagonal_rows` in
+[`primal_quad.c`](../primal_quad.c) implement these two paths.
+They certify their candidates against the original task before
+publishing. Tests T362 and T363 check primal points, prices and
+objective agreement on both paths.
 
 ## Convex regression with second-difference constraints
 

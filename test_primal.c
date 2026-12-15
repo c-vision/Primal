@@ -24602,8 +24602,72 @@ static void test_t361(void) {
     pend(&p);
 }
 
+static void test_t362(void) {
+    cur_name = "T362 diagonal QP with equality-constrained nonnegative variables";
+    enum { N = 16 };
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t,N);
+    PRIMAL_appendcons(t,2);
+    PRIMAL_putconbound(t,0,PRIMAL_BK_FX,2.0,2.0);
+    PRIMAL_putconbound(t,1,PRIMAL_BK_FX,3.0,3.0);
+    for (int j = 0; j < N; j++) {
+        PRIMAL_putvarbound(t,j,PRIMAL_BK_LO,0.0,0.0);
+        PRIMAL_putqobjij(t,j,j,1.0);
+    }
+    PRIMAL_putaij(t,0,0,1.0); PRIMAL_putaij(t,1,1,1.0);
+    PRIMAL_putaij(t,0,2,-1.0); PRIMAL_putaij(t,1,2,-1.0);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve diagonal equality QP");
+    double x[N] = {0}, y[2] = {0}, z[N] = {0}, po = NAN, d = NAN;
+    check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"primal point");
+    check_rc(PRIMAL_gety(t,PRIMAL_SOL_ITR,y),PRIMAL_RES_OK,"equality prices");
+    check_rc(PRIMAL_getslx(t,PRIMAL_SOL_ITR,z),PRIMAL_RES_OK,"lower bound prices");
+    check(fabs(x[0]-2.0) <= 1e-8 && fabs(x[1]-3.0) <= 1e-8 &&
+          fabs(x[2]) <= 1e-8,"exact equality and active bound");
+    check(fabs(y[0]+2.0) <= 1e-8 && fabs(y[1]+3.0) <= 1e-8 &&
+          fabs(z[2]+5.0) <= 1e-8,"stationarity on positive and zero coordinates");
+    PRIMAL_getprimalobj(t,PRIMAL_SOL_ITR,&po);
+    PRIMAL_getdualobj(t,PRIMAL_SOL_ITR,&d);
+    check(fabs(po-6.5) <= 1e-8 && fabs(d-6.5) <= 1e-8,"strong duality");
+    pend(&p);
+}
+
+static void test_t363(void) {
+    cur_name = "T363 diagonal free QP with many one-sided rows";
+    enum { M = 300 };
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t,2);
+    PRIMAL_appendcons(t,M);
+    PRIMAL_putvarbound(t,0,PRIMAL_BK_FR,0.0,0.0);
+    PRIMAL_putvarbound(t,1,PRIMAL_BK_FR,0.0,0.0);
+    PRIMAL_putqobjij(t,0,0,2.0);
+    PRIMAL_putqobjij(t,1,1,4.0);
+    for (int i = 0; i < M; i++) {
+        PRIMAL_putconbound(t,i,PRIMAL_BK_UP,0.0,100.0+i);
+        PRIMAL_putaij(t,i,0,1.0);
+    }
+    PRIMAL_putconbound(t, M-2,PRIMAL_BK_LO,2.0,0.0);
+    PRIMAL_putconbound(t, M-1,PRIMAL_BK_UP,0.0,-1.0);
+    PRIMAL_putaij(t,M-1,0,0.0);
+    PRIMAL_putaij(t,M-1,1,1.0);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"separate lower and upper rows");
+    double x[2] = {0}, y[M] = {0}, po = NAN, d = NAN;
+    check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"primal point");
+    check_rc(PRIMAL_gety(t,PRIMAL_SOL_ITR,y),PRIMAL_RES_OK,"row prices");
+    check(fabs(x[0]-2.0) <= 1e-8 && fabs(x[1]+1.0) <= 1e-8,"binding rows");
+    check(fabs(y[0]) <= 1e-8 && fabs(y[M-2]+4.0) <= 1e-8 &&
+          fabs(y[M-1]-4.0) <= 1e-8,"row signs and stationarity");
+    PRIMAL_getprimalobj(t,PRIMAL_SOL_ITR,&po);
+    PRIMAL_getdualobj(t,PRIMAL_SOL_ITR,&d);
+    check(fabs(po-6.0) <= 1e-8 && fabs(d-6.0) <= 1e-8,"strong duality");
+    pend(&p);
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t363();
+    test_t362();
     test_t361();
     test_t360();
     test_t359();

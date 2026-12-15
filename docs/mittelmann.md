@@ -108,6 +108,18 @@ blanks in its fixed-width row and column names. PRIMAL retries fixed
 columns when its free-format reader rejects such input. The verifier
 compares all coefficients and bounds on the original file.
 
+For HUES-MOD, HUESTIS, KSIP and LASER, use
+`--cases HUES-MOD HUESTIS KSIP LASER --fixed-mps --preserve-coefficients --solvers primal`.
+The worker reads the original constraint and Hessian coefficients from
+the fixed columns independently. It accepts a difference from HiGHS
+only for nonzero coefficients of magnitude at most $10^{-9}$ that HiGHS
+omitted. It compares the resulting matrices, costs and bounds exactly
+with those loaded by PRIMAL before measuring a solve. Each record gives
+the number of restored entries in each matrix. The Hessian count includes
+both halves of off-diagonal entries. These runs measure coverage of the
+original QPS. A HiGHS timing on a filtered matrix would represent a
+different optimization problem.
+
 For each candidate optimum, the Python worker recomputes the original
 objective and KKT conditions with sparse matrix products. In the signed
 multipliers $y$ (rows) and $z$ (variable bounds), a positive multiplier acts
@@ -121,7 +133,8 @@ recomputed from the original rows and bounds. BPMPD objectives are recorded
 as catalogue references at their printed precision.
 
 The targeted runner checks cover an analytic QP, a validated infeasibility
-certificate, a read error, a process deadline and an exceeded RSS budget.
+certificate, exact recovery of a filtered fixed-column coefficient, a read
+error, a process deadline and an exceeded RSS budget.
 
 ```sh
 python tools/test_mittelmann_qp.py out/mittelmann/build/libprimal.dylib

@@ -219,12 +219,12 @@ Un tempo preceduto da ≈ viene da una sola prova di copertura.
 
 | Esito | Primal | HiGHS |
 |---|---:|---:|
-| Ottimo verificato | 118 | 30 |
-| KKT fuori tolleranza | 5 | 73 |
-| Limite iterazioni | 11 | 0 |
+| Ottimo verificato | 124 | 30 |
+| KKT fuori tolleranza | 6 | 73 |
+| Limite iterazioni | 8 | 0 |
 | Limite 60 s | 0 | 14 |
-| Lettura | 3 | 3 |
-| Modello diverso | 1 | 1 |
+| Lettura | 0 | 3 |
+| Modello diverso | 0 | 1 |
 | Limite RSS | 0 | 0 |
 | Errore solver | 0 | 17 |
 
@@ -264,9 +264,23 @@ controllo della fattibilità nelle unità originali recupera `PRIMALC2`,
 in 80,68 ms di mediana dopo il confronto esatto di coefficienti e bound.
 HiGHS in formato fisso restituisce un candidato con errore KKT `6.47e-7`
 su `QFORPLAN`. Le altre misure HiGHS provengono dalla campagna di riferimento.
-Restano 20 istanze senza ottimo Primal verificato.
+Quel giro lasciava 20 istanze senza ottimo Primal verificato.
 [Protocollo di verifica](docs/mittelmann.md#what-the-verifier-checks)
 [Regressione convessa e ripartenza IPM](algorithms/quadratic_programming.md#convex-regression-with-second-difference-constraints)
+
+Nel giro successivo del **2026-12-15**, Primal verifica altri **sei
+ottimi a `1e-8`** in tre prove seriali, con limite di 60 s e 8 GiB.
+Il nuovo percorso diagonale risolve `HUES-MOD`, `HUESTIS` e `KSIP`.
+La ripartenza dal centro dell'ortante recupera `QBEACONF`, `QSTAIR`
+e `LASER`. Per `HUES-MOD`, `HUESTIS`, `KSIP` e `LASER`, il
+verificatore ricostruisce le matrici dalle colonne dei QPS e controlla
+i coefficienti che HiGHS scarta. Confronta anche il modello risultante
+con quello caricato da Primal prima del solve. I tempi di questi
+quattro QP misurano la copertura sul QPS originale. Restano invariate
+le 24 vittorie nelle 28 coppie confrontabili. Primal legge tutte le
+138 istanze e ne restano 14 senza ottimo verificato.
+[Protocollo sui coefficienti dei QPS](docs/mittelmann.md#what-the-verifier-checks) ·
+[Derivazione dei percorsi diagonali](algorithms/quadratic_programming.md#diagonal-qps-with-few-active-constraints)
 
 ### Esiti delle 138 istanze
 
@@ -320,10 +334,10 @@ Restano 20 istanze senza ottimo Primal verificato.
 | `HS52` | Ottimo verificato | KKT fuori tolleranza | `2.04e-14` | `2.88e-08` | ≈0.039458 | — |
 | `HS53` | Ottimo verificato | KKT fuori tolleranza | `1.01e-11` | `3.88e-08` | ≈0.0835 | — |
 | `HS76` | Ottimo verificato | KKT fuori tolleranza | `9.83e-13` | `8.35e-08` | ≈0.0475 | — |
-| `HUES-MOD` | Lettura | Lettura | — | — | — | — |
-| `HUESTIS` | Lettura | Lettura | — | — | — | — |
-| `KSIP` | Lettura | Lettura | — | — | — | — |
-| `LASER` | Modello diverso | Modello diverso | — | — | — | — |
+| `HUES-MOD` | Ottimo verificato | Lettura | `3.98e-14` | — | 0.40004 | — |
+| `HUESTIS` | Ottimo verificato | Lettura | `3.89e-14` | — | 0.40837 | — |
+| `KSIP` | Ottimo verificato | Lettura | `7.75e-16` | — | 0.13867 | — |
+| `LASER` | Ottimo verificato | Modello diverso | `3.13e-09` | — | 7686.4 | — |
 | `LISWET1` | Ottimo verificato | KKT fuori tolleranza | `5.66e-11` | `3.87e-06` | 28.968 | — |
 | `LISWET10` | Ottimo verificato | KKT fuori tolleranza | `5.31e-11` | `1.63e-05` | 31.143 | — |
 | `LISWET11` | Ottimo verificato | KKT fuori tolleranza | `1.16e-11` | `6.60e-04` | 24.319 | — |
@@ -352,11 +366,11 @@ Restano 20 istanze senza ottimo Primal verificato.
 | `QADLITTL` | Ottimo verificato | KKT fuori tolleranza | `9.53e-10` | `4.99e-08` | 0.372 | — |
 | `QAFIRO` | Ottimo verificato | KKT fuori tolleranza | `1.84e-09` | `4.70e-05` | ≈0.16437 | — |
 | `QBANDM` | Ottimo verificato | KKT fuori tolleranza | `3.70e-09` | `6.75e-06` | 3.928 | — |
-| `QBEACONF` | Limite iterazioni | KKT fuori tolleranza | — | `1.98e-05` | — | — |
+| `QBEACONF` | Ottimo verificato | KKT fuori tolleranza | `4.08e-11` | `1.98e-05` | 21.732 | — |
 | `QBORE3D` | Ottimo verificato | KKT fuori tolleranza | `1.69e-09` | `7.25e-03` | ≈3.5146 | — |
 | `QBRANDY` | Ottimo verificato | KKT fuori tolleranza | `3.60e-09` | `5.75e-05` | ≈12.62 | — |
 | `QCAPRI` | Limite iterazioni | Errore solver | — | — | — | — |
-| `QE226` | Limite iterazioni | Errore solver | — | — | — | — |
+| `QE226` | KKT fuori tolleranza | Errore solver | `1.07e-04` | — | — | — |
 | `QETAMACR` | Ottimo verificato | KKT fuori tolleranza | `3.45e-12` | `3.44e-08` | 13.770 | — |
 | `QFFFFF80` | Ottimo verificato | KKT fuori tolleranza | `4.53e-09` | `1.40e-02` | 52.452 | — |
 | `QFORPLAN` | Ottimo verificato | KKT fuori tolleranza | `5.55e-09` | `6.47e-07` | 80.681 | — |
@@ -388,7 +402,7 @@ Restano 20 istanze senza ottimo Primal verificato.
 | `QSCTAP3` | Ottimo verificato | Errore solver | `5.31e-13` | — | ≈9.1156 | — |
 | `QSEBA` | Ottimo verificato | KKT fuori tolleranza | `1.80e-09` | `3.91e-07` | ≈49.548 | — |
 | `QSHARE1B` | Ottimo verificato | Errore solver | `6.22e-09` | — | 3.539 | — |
-| `QSHARE2B` | KKT fuori tolleranza | KKT fuori tolleranza | `3.03e-04` | `7.72e-08` | — | — |
+| `QSHARE2B` | KKT fuori tolleranza | KKT fuori tolleranza | `7.15e-05` | `7.72e-08` | — | — |
 | `QSHELL` | Ottimo verificato | KKT fuori tolleranza | `3.09e-11` | `1.02e-08` | 30.342 | — |
 | `QSHIP04L` | Ottimo verificato | Ottimo verificato | `1.34e-11` | `9.67e-10` | **27.767** | 35.980 |
 | `QSHIP04S` | Ottimo verificato | Ottimo verificato | `7.61e-11` | `9.71e-10` | 19.430 | 17.736 |
@@ -397,7 +411,7 @@ Restano 20 istanze senza ottimo Primal verificato.
 | `QSHIP12L` | Ottimo verificato | Ottimo verificato | `8.11e-10` | `1.40e-09` | 21723 | **174.53** |
 | `QSHIP12S` | Ottimo verificato | Ottimo verificato | `3.75e-12` | `1.57e-09` | **25.804** | 62.368 |
 | `QSIERRA` | Ottimo verificato | Errore solver | `4.08e-10` | — | 108.125 | — |
-| `QSTAIR` | Limite iterazioni | Errore solver | — | — | — | — |
+| `QSTAIR` | Ottimo verificato | Errore solver | `6.82e-12` | — | 166.61 | — |
 | `QSTANDAT` | Ottimo verificato | KKT fuori tolleranza | `1.19e-12` | `1.61e-05` | ≈16.419 | — |
 | `S268` | Ottimo verificato | Ottimo verificato | `2.60e-10` | `2.14e-10` | ≈0.053666 | ≈0.32175 |
 | `STADAT1` | Limite iterazioni | KKT fuori tolleranza | — | `1.00e+00` | — | — |

@@ -1786,11 +1786,16 @@ int ipm_solve_qp_csc_checked(const int *Aptr, const int *Arow, const double *Ava
     if (getenv("GMB_DBG"))
         fprintf(stderr, "spqp system n=%d m=%d direct=%d\n", n, m, direct.factor != NULL);
 
-    int coupled = 0, iterations = 0;
+    int restart_count = 0, iterations = 0;
 restart:
     /* ---- starting point (Mehrotra LS, Theta = I) ---- */
     if (x0) { for (int j = 0; j < n; j++) if (x0[j] != x0[j]) { x0 = NULL; break; } }
-    if (x0) {
+    if (restart_count == 2) {
+        /* The least-squares start has already stalled. Use the positive
+         * orthant center and keep the same combined-step equations. */
+        for (int i = 0; i < m; i++) y[i] = 0.0;
+        for (int j = 0; j < n; j++) x[j] = z[j] = 1.0;
+    } else if (x0) {
         for (int j = 0; j < n; j++) x[j] = x0[j] > 1e-8 ? x0[j] : 1e-8;
         for (int i = 0; i < m; i++) y[i] = y0 ? y0[i] : 0.0;
         for (int j = 0; j < n; j++) tmpn[j] = 0.0;
@@ -1873,7 +1878,7 @@ restart:
     /* The exact complementarity diagonal also works on smaller systems
      * where private bound elimination halves the primal dimension.
      * Use it in the coupled retry when the augmented factor is available. */
-    int exact = direct.factor && (large || coupled || 2LL*direct.nbound == n);
+    int exact = direct.factor && (large || restart_count || 2LL*direct.nbound == n);
     double bnorm = 1.0, cnorm = 1.0;
     for (int i = 0; i < m; i++) { double a = fabs(b[i]); if (a > bnorm) bnorm = a; }
     for (int j = 0; j < n; j++) { double a = fabs(c[j]); if (a > cnorm) cnorm = a; }
@@ -1950,7 +1955,7 @@ restart:
 
         /* Watch progress only while there is budget for a different
          * trajectory. On success the initial trajectory is kept. */
-        if (!coupled && iterations >= 20 && max_iter-iterations > 40) {
+        if (restart_count < 2 && iterations >= 20 && max_iter-iterations > 40) {
             double merit = fmax(feas_d, fmax(feas_p, gap));
             if (merit < 0.75*best) { best = merit; stagnant = 0; }
             else if (++stagnant == 28) break;
@@ -1970,7 +1975,7 @@ restart:
             delta = fmax(1e-12, fmin(delta, mu));
         /* On a large stalled system the coupled retry can retain a
          * stronger equality shift while it recovers a usable direction. */
-        if (coupled && exact && m > 3000)
+        if (restart_count && exact && m > 3000)
             delta = fmax(delta, 1e-8);
         double dp = exact ? 0.0 : delta * (1.0 + mx);
         double dd = exact ? 0.0 : delta * (1.0 + mz);
@@ -2118,20 +2123,21 @@ legacy:
         }
         /* A common step cancels the Hessian term (ap-ad) Q dx in
          * the updated dual residual. Keep the standard step on try one. */
-        if (coupled) ap = ad = fmin(ap, ad);
+        if (restart_count) ap = ad = fmin(ap, ad);
         if (ap <= 1e-13 && ad <= 1e-13) { if (++no_progress > 5) break; } else no_progress = 0;
         for (int j = 0; j < n; j++) { x[j] += ap*dxC[j]; z[j] += ad*dzC[j]; }
         for (int i = 0; i < m; i++) y[i] += ad*tmpm[i];
     }
-    if (!coupled && (status == IPM_SINGULAR || status == IPM_MAXITER) &&
+    if (restart_count < 2 && (status == IPM_SINGULAR || status == IPM_MAXITER) &&
         max_iter-iterations >= 24 && !ipm_past_deadline() && !g_obj_cut_hit) {
         /* Try the augmented factor on moderately sized sparse problems
          * where the first pass formed the Schur complement. */
-        if (!direct.factor && !slack && (long long)n+m <= 2500 &&
+        if (!restart_count && !direct.factor && !slack && (long long)n+m <= 2500 &&
             nnzQ <= 16LL*n && nnzA <= 32LL*m)
             qp_direct_init(&direct, n, m, Qptr, Qrow, diagpos, Aptr, rptr, ridx, rval, 0);
-        coupled = 1;
-        if (getenv("GMB_DBG")) fprintf(stderr, "spqp coupled retry at %d\n", iterations);
+        restart_count++;
+        if (getenv("GMB_DBG"))
+            fprintf(stderr, "spqp coupled retry %d at %d\n", restart_count, iterations);
         goto restart;
     }
     IPMQP_FREE();
