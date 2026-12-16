@@ -39,6 +39,7 @@
 #include <string.h>
 #include <math.h>
 #include <float.h>
+#include <stdint.h>
 #include "socp.h"
 #include "linalg.h"
 
@@ -790,15 +791,16 @@ static int tri3_to_csc(int ncol,const Tri3*t,int **op,int **oi,double **ov){
  * Q(w) is positive definite. The solve gate measures the UNSHIFTED matrix. */
 struct SocpKkt {
     int N, ncones, ready;
-    int *ap, *ai, *slotrow, *slotcol, *off, *dim;
+    int *ap, *ai, *slotcone, *slotcol, *off, *dim;
+    unsigned char *diagonal;
     double *ax, *b, *x, *res;
     SpQd *factor;
 };
 
 void socp_kkt_free(SocpKkt *F) {
     if (!F) return;
-    free(F->ap); free(F->ai); free(F->slotrow); free(F->slotcol);
-    free(F->off); free(F->dim); free(F->ax); free(F->b); free(F->x); free(F->res);
+    free(F->ap); free(F->ai); free(F->slotcone); free(F->slotcol);
+    free(F->off); free(F->dim); free(F->diagonal); free(F->ax); free(F->b); free(F->x); free(F->res);
     spqd_free(F->factor); free(F);
 }
 
@@ -815,10 +817,11 @@ static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
     F->N = N; F->ncones = ncones;
     F->off = (int *)malloc((size_t)(ncones > 0 ? ncones : 1)*sizeof(int));
     F->dim = (int *)malloc((size_t)(ncones > 0 ? ncones : 1)*sizeof(int));
+    F->diagonal = malloc((size_t)(ncones > 0 ? ncones : 1));
     F->b = (double *)malloc((size_t)N*sizeof(double));
     F->x = (double *)malloc((size_t)N*sizeof(double));
     F->res = (double *)malloc((size_t)N*sizeof(double));
-    if (!F->off || !F->dim || !F->b || !F->x || !F->res) goto fail;
+    if (!F->off || !F->dim || !F->diagonal || !F->b || !F->x || !F->res) goto fail;
     for (int j = 0; j < N; j++) {
         sign[j] = j < n ? 1 : -1;
         if (tri3_add(&tri, j, j, 0.0)) goto fail;
@@ -830,25 +833,29 @@ static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
     int off = 0;
     for (int k = 0; k < ncones; k++) {
         int d = cones[k].nmem; F->off[k] = off; F->dim[k] = d;
-        if (cones[k].type != 0)
+        F->diagonal[k] = cones[k].type == 0;
+        if (!F->diagonal[k])
             for (int j = 0; j < d; j++) for (int i = 0; i < j; i++)
                 if (tri3_add(&tri, n+p+off+i, n+p+off+j, 0.0)) goto fail;
         off += d;
     }
     if (tri3_to_csc(N, &tri, &F->ap, &F->ai, &F->ax)) goto fail;
+    free(tri.r); free(tri.c); free(tri.v);
+    tri = (Tri3){0};
     int nz = F->ap[N];
-    F->slotrow = (int *)malloc((size_t)nz*sizeof(int));
+    F->slotcone = (int *)malloc((size_t)nz*sizeof(int));
     F->slotcol = (int *)malloc((size_t)nz*sizeof(int));
-    if (!F->slotrow || !F->slotcol) goto fail;
+    if (!F->slotcone || !F->slotcol) goto fail;
     int cone = 0;
     for (int j = 0; j < N; j++) {
         while (cone+1 < ncones && j >= n+p+F->off[cone]+F->dim[cone]) cone++;
         for (int q = F->ap[j]; q < F->ap[j+1]; q++) {
-            F->slotrow[q] = -1; F->slotcol[q] = 0;
+            F->slotcone[q] = -1; F->slotcol[q] = 0;
             if (F->ai[q] >= n+p) {
-                int o = F->off[cone], d = F->dim[cone];
-                F->slotrow[q] = o;
-                F->slotcol[q] = (F->ai[q]-n-p-o)*d + j-n-p-o;
+                int base = n+p+F->off[cone];
+                F->slotcone[q] = cone;
+                F->slotcol[q] = j-base;
+                if (!F->diagonal[cone]) F->slotcol[q] += (F->ai[q]-base)*F->dim[cone];
             }
         }
     }
@@ -882,8 +889,23 @@ int socp_kkt_update(SocpKkt *F, const double *blocks, int stride) {
     F->ready = 0;
     if (!blocks) return -1;
     for (int k = 0; k < F->ncones; k++) if (stride < F->dim[k]) return -1;
-    for (int q = 0; q < F->ap[F->N]; q++) if (F->slotrow[q] >= 0)
-        F->ax[q] = -blocks[(size_t)F->slotrow[q]*stride + F->slotcol[q]];
+    for (int q = 0; q < F->ap[F->N]; q++) {
+        int k = F->slotcone[q];
+        if (k < 0) continue;
+        size_t local = (size_t)F->slotcol[q];
+        if (F->diagonal[k]) local *= (size_t)F->dim[k]+1;
+        F->ax[q] = -blocks[(size_t)F->off[k]*stride + local];
+    }
+    F->ready = spqd_factor(F->factor, F->ax, 1e-10) == 0;
+    return F->ready ? 0 : -1;
+}
+
+/* One entry per orthant coordinate, and a full small matrix per SOC. */
+static int socp_kkt_update_packed(SocpKkt *F, const double *blocks, const size_t *offset) {
+    for (int q = 0; q < F->ap[F->N]; q++) {
+        int k = F->slotcone[q];
+        if (k >= 0) F->ax[q] = -blocks[offset[k]+F->slotcol[q]];
+    }
     F->ready = spqd_factor(F->factor, F->ax, 1e-10) == 0;
     return F->ready ? 0 : -1;
 }
@@ -1067,7 +1089,7 @@ int socp_nt_corrector(int type,int k,const double *w,const double *s,
 }
 /* direction context: either the NT Cholesky factors or the sparse-LU factor */
 typedef struct {
-    int n,p,K,use_nt,ncones,maxk;
+    int n,p,K,use_nt,ncones;
     const SocpCone *cones;
     const SpMat *SE,*SG;
     const double *Qwi,*sinv;          /* NT per-cone Q(w)^{-1} blocks / s^{-1} */
@@ -1097,10 +1119,13 @@ static int conic_dir(const DirCtx *c,double sigma,double mu,
         int o=0;
         for(int k=0;k<c->ncones;k++){
             int kk=c->cones[k].nmem;
+            const double *block=c->Qw+c->qoff[k];
+            int diagonal=c->cones[k].type==0;
             for(int i=0;i<kk;i++){
                 double t=rg[o+i];
-                for(int j=0;j<kk;j++)
-                    t+=c->Qw[(size_t)o*c->maxk+i*kk+j]*(lm[o+j]-sigma*mu*c->sinv[o+j]);
+                for(int j=diagonal?i:0;j<(diagonal?i+1:kk);j++){
+                    t+=block[diagonal?i:i*kk+j]*(lm[o+j]-sigma*mu*c->sinv[o+j]);
+                }
                 c->rhs[n+p+o+i]=t;
             }
             o+=kk;
@@ -1346,7 +1371,6 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
     int *wst=(int*)calloc((size_t)(n>0?n:1),sizeof(int)); int *wtouch=(int*)malloc((size_t)(n>0?n:1)*sizeof(int));
     /* NT (Nesterov-Todd) scratch: per-cone Q(w)^{-1} blocks, s^{-1}, scaling
      * point, Z = H^{-1}E', dense solve buffers, plus a triplet list for S. */
-    int maxk=1; for(int k=0;k<ncones;k++) if(cones[k].nmem>maxk) maxk=cones[k].nmem;
     /* Q(w)^{-1} of an R_+ block is diagonal, so it keeps only its kk diagonal
      * entries; a SOC block is kk x kk.  A K x maxk array stored every R_+
      * block densely: the tangent cuts of primal_conicopt.c live in one R_+
@@ -1360,12 +1384,12 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
     double *sinv=(double*)malloc((size_t)(K>0?K:1)*sizeof(double));
     double *correction=(double*)malloc((size_t)(K>0?K:1)*sizeof(double));
     double *wnt=(double*)malloc((size_t)(K>0?K:1)*sizeof(double));
-    double *Znt=(double*)malloc((size_t)(n>0?n:1)*(size_t)(p>0?p:1)*sizeof(double));
+    double *Znt=NULL;   /* Only the normal equations use the dense equality workspace. */
     double *nb1=(double*)malloc((size_t)(n>0?n:1)*sizeof(double));
     double *nb2=(double*)malloc((size_t)(p>0?p:1)*sizeof(double));
     Tri3 stri={0};
     Tri3 tri={0};
-    int memok=off&&xs&&ys&&s&&lm&&rd&&rp&&rg&&Asc&&Alr&&rhs&&dx&&dy&&ds&&dlm&&dxa&&dya&&dsa&&dlma&&t1&&wacc&&wst&&wtouch&&Qwi&&sinv&&wnt&&Znt&&nb1&&nb2&&correction;
+    int memok=off&&xs&&ys&&s&&lm&&rd&&rp&&rg&&Asc&&Alr&&rhs&&dx&&dy&&ds&&dlm&&dxa&&dya&&dsa&&dlma&&t1&&wacc&&wst&&wtouch&&Qwi&&sinv&&wnt&&nb1&&nb2&&correction;
     /* The NT normal-equation matrix H = G'Q(w)^{-1}G changes with the iterate
      * only through the VALUES of Q(w) -- its sparsity is fixed (measured: the
      * ordered CSC of H is byte-identical from the second iteration on, on every
@@ -1381,7 +1405,7 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
         if(cones[k].type!=0&&cones[k].nmem>NT_MAXK) qd_enabled=0;
     if(qd_enabled){
         qd=socp_kkt_create_sp(n,p,&SE,ncones,cones,&SG);
-        Qw=(double*)malloc((size_t)(K>0?K:1)*(size_t)maxk*sizeof(double));
+        if(qd) Qw=malloc((qoff[ncones]>0?qoff[ncones]:1)*sizeof(*Qw));
         if(!qd||!Qw) qd_enabled=0; /* existing engine remains available */
     }
     {int o=0;for(int k=0;k<ncones;k++){off[k]=o;o+=cones[k].nmem;}}
@@ -1479,22 +1503,27 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
         if(use_nt&&qd_enabled){
             int ok=1, o=0;
             for(int k=0;k<ncones&&ok;k++){
-                int kk=cones[k].nmem; double *block=Qw+(size_t)o*maxk;
+                int kk=cones[k].nmem; double *block=Qw+qoff[k];
                 if(cones[k].type==0){
-                    memset(block,0,(size_t)kk*kk*sizeof(double));
                     for(int i=0;i<kk;i++){
                         if(!(s[o+i]>1e-300)||!(lm[o+i]>1e-300)){ok=0;break;}
-                        block[i*kk+i]=s[o+i]/lm[o+i];sinv[o+i]=1.0/s[o+i];
+                        block[i]=s[o+i]/lm[o+i];sinv[o+i]=1.0/s[o+i];
                     }
                 } else {
                     if(nt_setup(s+o,lm+o,kk,wnt+o,NULL,sinv+o)){ok=0;break;}
                     nt_Qmat(wnt+o,kk,block);
                 }
-                for(int i=0;i<kk*kk;i++)if(!isfinite(block[i]))ok=0;
+                if(!ok) break;
+                for(size_t i=0;i<qoff[k+1]-qoff[k];i++)if(!isfinite(block[i]))ok=0;
                 for(int i=0;i<kk;i++)if(!isfinite(sinv[o+i]))ok=0;
                 o+=kk;
             }
-            if(ok)use_qd=socp_kkt_update(qd,Qw,maxk)==0;
+            if(ok)use_qd=socp_kkt_update_packed(qd,Qw,qoff)==0;
+        }
+        if(use_nt&&!use_qd&&p>0&&!Znt){
+            if(n>0 && (size_t)p<=SIZE_MAX/sizeof(*Znt)/(size_t)n)
+                Znt=malloc((size_t)n*p*sizeof(*Znt));
+            if(!Znt) use_nt=0;
         }
         if(use_nt&&!use_qd){
             int o=0;
@@ -1661,7 +1690,7 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
         }
         DirCtx dctx; memset(&dctx,0,sizeof(dctx));
         if(getenv("GMB_DBG_NT")) fprintf(stderr,"socp_sp it=%d dir=%s n=%d p=%d K=%d nc=%d\n",it,use_qd?"QD":use_nt?"NT":"LU",n,p,K,ncones);
-        dctx.n=n; dctx.p=p; dctx.K=K; dctx.use_nt=use_nt; dctx.ncones=ncones; dctx.maxk=maxk;
+        dctx.n=n; dctx.p=p; dctx.K=K; dctx.use_nt=use_nt; dctx.ncones=ncones;
         dctx.cones=cones; dctx.SE=&SE; dctx.SG=&SG; dctx.Qwi=Qwi; dctx.qoff=qoff; dctx.sinv=sinv;
         dctx.Hchol=Hchol; dctx.Schol=Schol; dctx.Z=Znt; dctx.lu=f;
         dctx.qd=use_qd?qd:NULL; dctx.Qw=Qw;

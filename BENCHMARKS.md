@@ -154,6 +154,36 @@ allineato alle incognite raggiunge il limite di memoria in
 6,37 s, durante la prima iterazione. Entrambe le prove usano
 `1e-8`. Il percorso predefinito resta quello della tabella.
 
+### KKT simmetrico aumentato su chainsing
+
+Il seguito del **2026-12-16** usa gli stessi CBF, un thread,
+`1e-8` e i limiti di 60 s di parete e 8 GiB. Il caso `-3`
+contiene un cono ruotato di dimensione 99.998 e il caso `-2`
+uno di dimensione 50.000. Per la prova, ogni cono ampio è
+rappresentato come un albero esatto di coni Lorentz, con
+un'ausiliaria per la norma di ogni sottoalbero. Il KKT simmetrico
+conserva le uguaglianze, riusa l'ordinamento e la struttura
+simbolica LDL, e controlla il residuo del sistema senza
+regolarizzazione dopo il raffinamento.
+
+| Istanza | Dimensione KKT | Nonzeri triangolari | Parete (s) | RSS (GiB) | Errore direzione al rifiuto | Ottimo verificato |
+|---|---:|---:|---:|---:|---:|---|
+| chainsing-50000-3 | 937655 | 2773141 | 60.048 | 2.12 | `1.39e-4` | — |
+| chainsing-50000-2 | 1260761 | 3294138 | 60.022 | 0.86 | `4.12e-6` | — |
+
+La tabella riporta la variante con punto iniziale proiettato,
+scaling NT diretto e centratura per blocco. I due processi
+raggiungono il limite di tempo. Gli errori riguardano le
+direzioni di Newton. Prima del rifiuto, i residui interni
+primale e duale valevano rispettivamente 0,469 e 0,598 sul
+caso `-3`, e 0,695 e 0,724 sul caso `-2`. Un minimo di
+centratura più alto ha riprodotto gli stessi esiti.
+L'albero e il routing LDL su questi
+modelli restano prove locali. Il codice distribuito conserva
+il layout compatto del blocco diagonale dell'ortante nel KKT
+simmetrico sperimentale e alloca il workspace denso per le
+uguaglianze solo quando usa le equazioni normali.
+
 ## Pilota QP Mittelmann
 
 Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con

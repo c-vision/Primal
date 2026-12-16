@@ -50,6 +50,10 @@ mutually accurate enough to serve as independent numerical oracles.
 ordering, elimination tree, factor storage and solve/refinement buffers.
 Only cone values and numerical factors change between iterations.
 The predictor and corrector share the same numerical factors.
+The nonnegative orthant contributes one stored value per coordinate.
+Each Lorentz block stores its own square matrix, so its storage is
+independent of the size of the orthant. The dense equality workspace
+belongs to the normal-equation direction and is allocated on its first use.
 
 `SpQd` applies symmetric max-entry equilibration and a signed diagonal
 shift of `1e-10` in equilibrated coordinates: positive on primal variables,

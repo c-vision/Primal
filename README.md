@@ -431,6 +431,12 @@ bottleneck in the sparse LU factorization. Clarabel setup times and peak
 memory for both solvers are in the [full results](BENCHMARKS.md#pilota-large-socp-mittelmann).
 [Reproduce the pilot](docs/mittelmann.md#large-socp)
 
+A follow-up at `1e-8` tested a symmetric augmented KKT on
+`chainsing-50000-3` and `chainsing-50000-2`. Peak RSS was
+2.12 GiB and 0.86 GiB respectively. Both trials reached the 60 s
+deadline after a Newton direction failed its residual check.
+[Augmented KKT results](BENCHMARKS.md#kkt-simmetrico-aumentato-su-chainsing)
+
 ### Public instance sets
 
 #### Large QP benchmarks
