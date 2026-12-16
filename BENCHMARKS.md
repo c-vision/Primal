@@ -142,6 +142,18 @@ traccia ha raggiunto la prima iterazione del punto interno sullo
 stesso modello.
 [Assemblaggio e limiti del percorso SOCP](algorithms/socp.md#costs-and-numerical-limits)
 
+### Profilo di chainsing-50000-3
+
+Una sonda separata sul commit `bc9fb2d` ha campionato la prima
+iterazione per due secondi. Tutti i 182 stack del thread del solve
+passano per `splu_factor_impl`, il fallback LU sparso.
+Forzando direttamente la LU con `GMB_NO_NT=1`, il processo
+raggiunge ancora 8 GiB in 50,58 s di parete, senza un ottimo.
+Una build di prova con ordinamento RCM sul grafo del KKT
+allineato alle incognite raggiunge il limite di memoria in
+6,37 s, durante la prima iterazione. Entrambe le prove usano
+`1e-8`. Il percorso predefinito resta quello della tabella.
+
 ## Pilota QP Mittelmann
 
 Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con

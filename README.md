@@ -426,8 +426,9 @@ check measures each result on the original CBF. Clarabel verifies
 | chainsing-50000-3 | 349,991 × 299,992 | 8 GiB limit | 2.698 | AlmostSolved, KKT outside tolerance | `7.21e-08` |
 
 Primal loads all five models in 0.12–1.21 s. The reported limits were
-reached during optimization. Clarabel setup times and peak memory for
-both solvers are in the [full results](BENCHMARKS.md#pilota-large-socp-mittelmann).
+reached during optimization. Profiling `chainsing-50000-3` located the
+bottleneck in the sparse LU factorization. Clarabel setup times and peak
+memory for both solvers are in the [full results](BENCHMARKS.md#pilota-large-socp-mittelmann).
 [Reproduce the pilot](docs/mittelmann.md#large-socp)
 
 ### Public instance sets
