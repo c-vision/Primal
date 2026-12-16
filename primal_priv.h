@@ -424,10 +424,12 @@ PRIMALrescodee opt_prepare(PRIMALtask_t t);
 PRIMALrescodee opt_routes(PRIMALtask_t t);
 /* Conic route (SOC/RQUAD/exp-power/bar) with the tangent-cut fallback. */
 PRIMALrescodee optimize_conic(PRIMALtask_t t, int s);
+PRIMALrescodee optimize_conic_budget(PRIMALtask_t t, int s, SocpBudget *budget);
 /* Branch-and-bound route for models with integer variables. */
 PRIMALrescodee optimize_mip(PRIMALtask_t t, int s);
 /* Quadratic-objective/constraint route via the QCQP encoder. */
 PRIMALrescodee optimize_quad(PRIMALtask_t t, int s);
+PRIMALrescodee optimize_quad_budget(PRIMALtask_t t, int s, SocpBudget *budget);
 int qp_working_set(PRIMALtask_t t, int sense);
 /* Tangent-cuts (outer approximation) route for SDP models. */
 PRIMALrescodee optimize_sdp(PRIMALtask_t t, int s);

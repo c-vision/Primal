@@ -1697,6 +1697,12 @@ int ipm_solve_qp_csc_checked(const int *Aptr, const int *Arow, const double *Ava
     if (m <= 0) return IPM_MAXITER;
     int *remaining = check ? check->remaining_iterations : NULL;
     if (remaining && *remaining < max_iter) max_iter = *remaining;
+    const unsigned char *free_cols = check ? check->free_cols : NULL;
+    int n_positive = n;
+    if (free_cols)
+        for (int j = 0; j < n; j++) n_positive -= free_cols[j] != 0;
+    if (!n_positive) return IPM_MAXITER;
+#define QP_BARRIER_COL(j) (!free_cols || !free_cols[j])
     int nnzA = Aptr[n], nnzQ = Qptr[n];
     double *rp   = (double *)calloc((size_t)m, sizeof(double));
     double *rd   = (double *)calloc((size_t)n, sizeof(double));
@@ -1796,9 +1802,9 @@ restart:
         /* The least-squares start has already stalled. Use the positive
          * orthant center and keep the same combined-step equations. */
         for (int i = 0; i < m; i++) y[i] = 0.0;
-        for (int j = 0; j < n; j++) x[j] = z[j] = 1.0;
+        for (int j = 0; j < n; j++) x[j] = z[j] = QP_BARRIER_COL(j) ? 1.0 : 0.0;
     } else if (x0) {
-        for (int j = 0; j < n; j++) x[j] = x0[j] > 1e-8 ? x0[j] : 1e-8;
+        for (int j = 0; j < n; j++) x[j] = (!QP_BARRIER_COL(j) || x0[j] > 1e-8) ? x0[j] : 1e-8;
         for (int i = 0; i < m; i++) y[i] = y0 ? y0[i] : 0.0;
         for (int j = 0; j < n; j++) tmpn[j] = 0.0;
         for (int j = 0; j < n; j++)
@@ -1868,18 +1874,21 @@ restart:
             }
         for (int j = 0; j < n; j++) z[j] = c[j] + Qx[j] - tmpn[j];
         double minx = 0.0, minz = 0.0;
-        for (int j = 0; j < n; j++) { if (x[j] < minx) minx = x[j]; if (z[j] < minz) minz = z[j]; }
+        for (int j = 0; j < n; j++) { if (QP_BARRIER_COL(j)) { if (x[j] < minx) minx = x[j]; if (z[j] < minz) minz = z[j]; } }
         double sx = minx < 0.0 ? -1.5 * minx : 0.0, sz = minz < 0.0 ? -1.5 * minz : 0.0;
-        for (int j = 0; j < n; j++) { x[j] += sx; z[j] += sz; }
+        for (int j = 0; j < n; j++) if (QP_BARRIER_COL(j)) { x[j] += sx; z[j] += sz; }
         double xzsum = 0.0, zsum = 0.0, xsum = 0.0;
-        for (int j = 0; j < n; j++) { xzsum += x[j]*z[j]; zsum += z[j]; xsum += x[j]; }
+        for (int j = 0; j < n; j++) if (QP_BARRIER_COL(j)) { xzsum += x[j]*z[j]; zsum += z[j]; xsum += x[j]; }
         double dxg = zsum > 0.0 ? 0.5*xzsum/zsum : 1.0, dzg = xsum > 0.0 ? 0.5*xzsum/xsum : 1.0;
-        for (int j = 0; j < n; j++) { x[j] += dxg + 1e-6; z[j] += dzg + 1e-6; }
+        for (int j = 0; j < n; j++) if (QP_BARRIER_COL(j)) { x[j] += dxg + 1e-6; z[j] += dzg + 1e-6; }
     }
 
     /* The exact complementarity diagonal also works on smaller systems
      * where private bound elimination halves the primal dimension.
      * Use it in the coupled retry when the augmented factor is available. */
+    /* An unrestricted column contributes no barrier term or bound price. */
+    if (free_cols)
+        for (int j = 0; j < n; j++) if (free_cols[j]) z[j] = 0.0;
     int exact = direct.factor && (large || restart_count || 2LL*direct.nbound == n);
     double bnorm = 1.0, cnorm = 1.0;
     for (int i = 0; i < m; i++) { double a = fabs(b[i]); if (a > bnorm) bnorm = a; }
@@ -1913,7 +1922,7 @@ restart:
             }
         double xz = 0.0;
         for (int j = 0; j < n; j++) { rd[j] = Qx[j] + c[j] - tmpn[j] - z[j]; xz += x[j] * z[j]; }
-        double mu = xz / (double)n;
+        double mu = xz / (double)n_positive;
         double pobj = 0.0;
         for (int j = 0; j < n; j++) pobj += c[j] * x[j] + 0.5 * Qx[j] * x[j];
         double feas_p = 0.0, feas_d = 0.0;
@@ -1955,6 +1964,14 @@ restart:
                 break;
             }
         }
+        /* The final certificate is in original units. A near-stationary
+         * iterate can need a small equality correction after descaling. */
+        if (check && check->polish && feas_p <= 16.0*tol_pfeas &&
+            feas_d <= 16.0*tol_dfeas && gap <= 16.0*tol_gap &&
+            check->polish(check->context,x,y)) {
+            status = IPM_OPTIMAL;
+            break;
+        }
 
         /* Watch progress only while there is budget for a different
          * trajectory. On success the initial trajectory is kept. */
@@ -1982,7 +1999,12 @@ restart:
             delta = fmax(delta, 1e-8);
         double dp = exact ? 0.0 : delta * (1.0 + mx);
         double dd = exact ? 0.0 : delta * (1.0 + mz);
-        for (int j = 0; j < n; j++) D[j] = (z[j] + dd) / (x[j] + dp);
+        for (int j = 0; j < n; j++) {
+            /* Stabilize a free direction with zero diagonal curvature.
+             * The original residual still excludes this regularization. */
+            if (QP_BARRIER_COL(j)) D[j] = (z[j]+dd)/(x[j]+dp);
+            else D[j] = Qval[diagpos[j]] == 0.0 ? 1e-10 : 0.0;
+        }
         for (int p = 0; p < nnzQ; p++) Mval[p] = Qval[p];
         for (int j = 0; j < n; j++) Mval[diagpos[j]] += D[j];
         SpChol *Lc = slack ? qp_factor_condensed(d, m, Qptr, Qrow, Mval, rptr,
@@ -2028,7 +2050,7 @@ legacy:
         }
 
         /* ---- affine predictor (target = -xz) ---- */
-        for (int j = 0; j < n; j++) u[j] = -x[j] * z[j] / (x[j] + dp) - rd[j];
+        for (int j = 0; j < n; j++) u[j] = (QP_BARRIER_COL(j) ? -x[j]*z[j]/(x[j]+dp) : 0.0)-rd[j];
         if (use_direct) {
             if (qp_direct_solve(&direct, n, m, Qptr, Qrow, Mval, rptr, ridx, rval,
                                 delta, rp, u, dxA, dyA, exact ? 5 : 1)) {
@@ -2062,22 +2084,22 @@ legacy:
                 int i = Qrow[p]; Qx[i] += Qval[p] * dxA[j];
                 if (i != j) Qx[j] += Qval[p] * dxA[i];
             }
-        for (int j = 0; j < n; j++) dzA[j] = Qx[j] - Atdy[j] + rd[j];
+        for (int j = 0; j < n; j++) dzA[j] = QP_BARRIER_COL(j) ? Qx[j]-Atdy[j]+rd[j] : 0.0;
 
         double ap_aff = 1.0, ad_aff = 1.0;
         for (int j = 0; j < n; j++) {
-            if (dxA[j] < 0.0) { double t = -x[j] / dxA[j]; if (t < ap_aff) ap_aff = t; }
+            if (QP_BARRIER_COL(j) && dxA[j] < 0.0) { double t = -x[j] / dxA[j]; if (t < ap_aff) ap_aff = t; }
             if (dzA[j] < 0.0) { double t = -z[j] / dzA[j]; if (t < ad_aff) ad_aff = t; }
         }
         double mu_aff = 0.0;
         for (int j = 0; j < n; j++) mu_aff += (x[j] + ap_aff*dxA[j]) * (z[j] + ad_aff*dzA[j]);
-        mu_aff /= (double)n;
+        mu_aff /= (double)n_positive;
         double sigma = (mu > 0.0) ? (mu_aff / mu) : 0.0; sigma = sigma*sigma*sigma;
         if (!(sigma > 1e-8)) sigma = 1e-8;
         if (sigma > 1.0) sigma = 1.0;
 
         /* ---- corrector ---- */
-        for (int j = 0; j < n; j++) u[j] = (sigma*mu - x[j]*z[j] - dxA[j]*dzA[j]) / (x[j] + dp) - rd[j];
+        for (int j = 0; j < n; j++) u[j] = (QP_BARRIER_COL(j) ? (sigma*mu-x[j]*z[j]-dxA[j]*dzA[j])/(x[j]+dp) : 0.0)-rd[j];
         if (use_direct) {
             if (qp_direct_solve(&direct, n, m, Qptr, Qrow, Mval, rptr, ridx, rval,
                                 delta, rp, u, dxC, tmpm, exact ? 5 : 1)) {
@@ -2108,12 +2130,12 @@ legacy:
                 int i = Qrow[p]; Qx[i] += Qval[p] * dxC[j];
                 if (i != j) Qx[j] += Qval[p] * dxC[i];
             }
-        for (int j = 0; j < n; j++) dzC[j] = Qx[j] - Atdy[j] + rd[j];
+        for (int j = 0; j < n; j++) dzC[j] = QP_BARRIER_COL(j) ? Qx[j]-Atdy[j]+rd[j] : 0.0;
         spchol_free(Lm); spchol_free(Lk);
 
         double ap_max = 1.0, ad_max = 1.0;
         for (int j = 0; j < n; j++) {
-            if (dxC[j] < 0.0) { double t = -x[j] / dxC[j]; if (t < ap_max) ap_max = t; }
+            if (QP_BARRIER_COL(j) && dxC[j] < 0.0) { double t = -x[j] / dxC[j]; if (t < ap_max) ap_max = t; }
             if (dzC[j] < 0.0) { double t = -z[j] / dzC[j]; if (t < ad_max) ad_max = t; }
         }
         double tau = 1.0 - mu; if (tau < 0.99) tau = 0.99; if (tau > 0.999999) tau = 0.999999;
@@ -2151,6 +2173,7 @@ legacy:
     if (remaining) *remaining -= iterations;
     IPMQP_FREE();
 #undef IPMQP_FREE
+#undef BOUNDED
     return status;
 }
 

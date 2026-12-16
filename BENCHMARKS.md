@@ -219,9 +219,9 @@ Un tempo preceduto da ≈ viene da una sola prova di copertura.
 
 | Esito | Primal | HiGHS |
 |---|---:|---:|
-| Ottimo verificato | 134 | 30 |
+| Ottimo verificato | 138 | 30 |
 | KKT fuori tolleranza | 0 | 73 |
-| Limite iterazioni | 4 | 0 |
+| Limite iterazioni | 0 | 0 |
 | Limite 60 s | 0 | 14 |
 | Lettura | 0 | 3 |
 | Modello diverso | 0 | 1 |
@@ -303,15 +303,19 @@ Dopo uno stallo del QP sparso, Primal può ricostruire la forma
 standard senza equilibratura di righe e colonne. `QRECIPE`,
 `QSCFXM3` e `QPILOTNO` passano tre prove a `1e-8` con lo
 stesso budget complessivo di iterazioni, 60 s e 8 GiB.
-Restano al limite di iterazioni `QCAPRI`, `QGFRDXPN`, `STADAT1`
+In quel giro restavano al limite di iterazioni `QCAPRI`, `QGFRDXPN`, `STADAT1`
 e `STADAT3`.
 
-`QCAPRI` verifica inoltre l'ottimo con la codifica conica
-opzionale del QP. Tre prove seriali sul QPS originale danno
-una mediana di **1,613 s** di solve, obiettivo `66793293.2691208`
-ed errore KKT massimo `9.04e-9`. Il supervisore impone il limite
-di processo di 60 s e 8 GiB. La riga della tabella si riferisce
-al percorso predefinito. [Comando riproducibile](docs/mittelmann.md#optional-conic-check)
+Il **2026-12-15** il percorso predefinito completa la copertura a
+**138/138**. `QCAPRI` converge tramite il ripiego conico automatico
+che usa le iterazioni residue del QP. `QGFRDXPN` rientra nella
+tolleranza dopo la proiezione sulle uguaglianze originali.
+`STADAT1` e `STADAT3` mantengono una sola colonna per ogni
+variabile libera. Lo stesso percorso riduce la mediana di
+`STADAT2` da 1.618,21 a 37,47 ms.
+Tutti e cinque i casi passano tre prove seriali a `1e-8`, 60 s
+e 8 GiB, con verifica KKT indipendente sui file originali.
+[Algoritmi QP](algorithms/quadratic_programming.md)
 
 ### Esiti delle 138 istanze
 
@@ -400,12 +404,12 @@ al percorso predefinito. [Comando riproducibile](docs/mittelmann.md#optional-con
 | `QBEACONF` | Ottimo verificato | KKT fuori tolleranza | `4.08e-11` | `1.98e-05` | 21.732 | — |
 | `QBORE3D` | Ottimo verificato | KKT fuori tolleranza | `1.69e-09` | `7.25e-03` | ≈3.5146 | — |
 | `QBRANDY` | Ottimo verificato | KKT fuori tolleranza | `3.60e-09` | `5.75e-05` | ≈12.62 | — |
-| `QCAPRI` | Limite iterazioni | Errore solver | — | — | — | — |
+| `QCAPRI` | Ottimo verificato | Errore solver | `9.04e-09` | — | 1754.23 | — |
 | `QE226` | Ottimo verificato | Errore solver | `7.98e-11` | — | 55.965 | — |
 | `QETAMACR` | Ottimo verificato | KKT fuori tolleranza | `3.45e-12` | `3.44e-08` | 13.770 | — |
 | `QFFFFF80` | Ottimo verificato | KKT fuori tolleranza | `4.53e-09` | `1.40e-02` | 52.452 | — |
 | `QFORPLAN` | Ottimo verificato | KKT fuori tolleranza | `5.55e-09` | `6.47e-07` | 80.681 | — |
-| `QGFRDXPN` | Limite iterazioni | KKT fuori tolleranza | — | `4.36e-08` | — | — |
+| `QGFRDXPN` | Ottimo verificato | KKT fuori tolleranza | `1.05e-09` | `4.36e-08` | 5.36671 | — |
 | `QGROW15` | Ottimo verificato | Errore solver | `6.19e-09` | — | 23.876 | — |
 | `QGROW22` | Ottimo verificato | Errore solver | `4.37e-09` | — | 39.964 | — |
 | `QGROW7` | Ottimo verificato | Errore solver | `2.31e-09` | — | 39.172 | — |
@@ -416,7 +420,7 @@ al percorso predefinito. [Comando riproducibile](docs/mittelmann.md#optional-con
 | `QPCSTAIR` | Ottimo verificato | Limite 60 s | `1.88e-09` | — | 84.051 | — |
 | `QPILOTNO` | Ottimo verificato | Errore solver | `2.75e-10` | — | 4358.6 | — |
 | `QPTEST` | Ottimo verificato | KKT fuori tolleranza | `1.61e-12` | `1.50e-08` | ≈0.043791 | — |
-| `QRECIPE` | Ottimo verificato | KKT fuori tolleranza | `2.74e-09` | `4.84e-06` | 10.677 | — |
+| `QRECIPE` | Ottimo verificato | KKT fuori tolleranza | `2.74e-09` | `4.84e-06` | 11.7415 | — |
 | `QSC205` | Ottimo verificato | KKT fuori tolleranza | `2.54e-10` | `3.69e-07` | 1.940 | — |
 | `QSCAGR25` | Ottimo verificato | Errore solver | `2.33e-10` | — | ≈24.931 | — |
 | `QSCAGR7` | Ottimo verificato | KKT fuori tolleranza | `9.09e-13` | `6.36e-07` | 0.72033 | — |
@@ -445,9 +449,9 @@ al percorso predefinito. [Comando riproducibile](docs/mittelmann.md#optional-con
 | `QSTAIR` | Ottimo verificato | Errore solver | `6.82e-12` | — | 166.61 | — |
 | `QSTANDAT` | Ottimo verificato | KKT fuori tolleranza | `1.19e-12` | `1.61e-05` | ≈16.419 | — |
 | `S268` | Ottimo verificato | Ottimo verificato | `2.60e-10` | `2.14e-10` | ≈0.053666 | ≈0.32175 |
-| `STADAT1` | Limite iterazioni | KKT fuori tolleranza | — | `1.00e+00` | — | — |
-| `STADAT2` | Ottimo verificato | KKT fuori tolleranza | `7.47e-09` | `1.79e-04` | 1618.210 | — |
-| `STADAT3` | Limite iterazioni | Errore solver | — | — | — | — |
+| `STADAT1` | Ottimo verificato | KKT fuori tolleranza | `2.39e-09` | `1.00e+00` | 22.0248 | — |
+| `STADAT2` | Ottimo verificato | KKT fuori tolleranza | `3.20e-09` | `1.79e-04` | 37.4678 | — |
+| `STADAT3` | Ottimo verificato | Errore solver | `8.25e-11` | — | 69.8285 | — |
 | `STCQP1` | Ottimo verificato | Ottimo verificato | `3.09e-10` | `1.66e-09` | **28.977** | 25972 |
 | `STCQP2` | Ottimo verificato | KKT fuori tolleranza | `3.95e-11` | `1.33e-08` | 79.407 | — |
 | `TAME` | Ottimo verificato | KKT fuori tolleranza | `6.99e-12` | `5.00e-08` | ≈0.031292 | — |

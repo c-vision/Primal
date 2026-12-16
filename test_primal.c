@@ -24732,8 +24732,72 @@ static void test_t365(void) {
     pend(&p);
 }
 
+static void test_t366(void) {
+    cur_name = "T366 sparse diagonal QP with unrestricted columns";
+    enum { N = 160 };
+    P p; pbegin(&p);
+    PRIMALtask_t t = p.task;
+    PRIMAL_appendvars(t,N);
+    PRIMAL_appendcons(t,2);
+    for (int j = 0; j < N; j++) {
+        PRIMAL_putvarbound(t,j,PRIMAL_BK_FR,0.0,0.0);
+        PRIMAL_putqobjij(t,j,j,1.0);
+    }
+    PRIMAL_putcj(t,0,2.0);
+    PRIMAL_putcj(t,1,1.0);
+    PRIMAL_putconbound(t,0,PRIMAL_BK_FX,-3.0,-3.0);
+    PRIMAL_putaij(t,0,0,1.0);
+    PRIMAL_putaij(t,0,1,1.0);
+    PRIMAL_putconbound(t,1,PRIMAL_BK_UP,0.0,1.0);
+    PRIMAL_putaij(t,1,0,1.0);
+    check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"sparse solve");
+    double x[N] = {0}, y[2] = {0}, lo[N] = {0}, up[N] = {0}, po = NAN, dual = NAN;
+    check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITR,x),PRIMAL_RES_OK,"primal point");
+    check_rc(PRIMAL_gety(t,PRIMAL_SOL_ITR,y),PRIMAL_RES_OK,"row prices");
+    check_rc(PRIMAL_getslx(t,PRIMAL_SOL_ITR,lo),PRIMAL_RES_OK,"lower prices");
+    check_rc(PRIMAL_getsux(t,PRIMAL_SOL_ITR,up),PRIMAL_RES_OK,"upper prices");
+    check(fabs(x[0]+2.0) <= 1e-8 && fabs(x[1]+1.0) <= 1e-8 &&
+          fabs(x[0]+x[1]+3.0) <= 1e-8,"negative free values and equality");
+    check(fabs(y[0])+fabs(y[1]) <= 1e-8 &&
+          fabs(lo[0])+fabs(lo[1])+fabs(up[0])+fabs(up[1]) <= 1e-8,
+          "zero prices on absent bounds and inactive row");
+    PRIMAL_getprimalobj(t,PRIMAL_SOL_ITR,&po);
+    PRIMAL_getdualobj(t,PRIMAL_SOL_ITR,&dual);
+    check(fabs(po+2.5) <= 1e-8 && fabs(dual+2.5) <= 1e-8,"strong duality");
+    pend(&p);
+}
+
+static void test_t367(void) {
+    cur_name = "T367 conic rescue honors the shared Newton budget and deadline";
+    const double c[] = {1.0}, h[] = {-2.0};
+    const SocpCone cone = { .type = 0, .nmem = 1 };
+    int ep[] = {0}, gp[] = {0,1}, gi[] = {0};
+    double gv[] = {1.0};
+    SocpCsr E = { .rows = 0, .cols = 1, .ptr = ep };
+    SocpCsr G = { .rows = 1, .cols = 1, .ptr = gp, .idx = gi, .val = gv };
+    double x = NAN, y = NAN, lam = NAN;
+    SocpBudget budget = { .deadline = -1.0, .remaining = 100 };
+    check(socp_solve_sparse_csr_budget(1,0,&E,NULL,c,1,&cone,&G,h,
+                                       1e-8,1e-8,100,&x,&y,&lam,0,&budget) == 0,
+          "bounded solver reaches the known optimum");
+    check(fabs(x-2.0) <= 1e-8 && fabs(lam-1.0) <= 1e-8,
+          "primal objective and stationarity");
+    check(budget.remaining > 0 && budget.remaining < 100,"charged Newton iterations");
+    budget.remaining = 0;
+    check(socp_solve_sparse_csr_budget(1,0,&E,NULL,c,1,&cone,&G,h,
+                                      1e-8,1e-8,100,&x,&y,&lam,0,&budget) != 0,
+          "exhausted budget stops the solve");
+    budget.remaining = 100;
+    budget.deadline = 0.0;
+    check(socp_solve_sparse_csr_budget(1,0,&E,NULL,c,1,&cone,&G,h,
+                                      1e-8,1e-8,100,&x,&y,&lam,0,&budget) != 0 &&
+          budget.remaining == 100,"expired deadline stops before taking a Newton step");
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t367();
+    test_t366();
     test_t365();
     test_t364();
     test_t363();

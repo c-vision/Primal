@@ -103,12 +103,12 @@ static int tri_to_csc(int ncol, const Tri *t, int **optr, int **orow, double **o
  * split into two columns, finite upper bounds get one extra row each, and
  * negative right-hand sides are normalized.  Returns the StdForm, or NULL on
  * invalid bounds or on allocation failure. */
-StdForm *stdform_build(int nvar, int ncon,
+StdForm *stdform_build_qp(int nvar, int ncon,
                        const double *c_int,
                        const int *qi, const int *qj, const double *qv, int nq,
                        const double *lx, const double *ux,
                        const double *lc, const double *uc,
-                       const int *col_ptr, const int *sub, const double *val) {
+                       const int *col_ptr, const int *sub, const double *val, int keep_free) {
     if (nvar < 0 || ncon < 0) return NULL;
     int hasQ = (nq > 0 && qi && qj && qv);
 
@@ -165,6 +165,12 @@ StdForm *stdform_build(int nvar, int ncon,
     for (int j = 0; j < nvar; j++) {
         if (sf->vars[j].fixed) { sf->vars[j].ncols = 0; continue; }
         if (!is_fin(lx[j]) && !is_fin(ux[j])) {
+            if (keep_free) {
+                sf->vars[j].ncols = 1;
+                sf->vars[j].col[0] = ncol++;
+                sf->vars[j].tau[0] = 1.0;
+                continue;
+            }
             sf->vars[j].ncols = 2;
             sf->vars[j].col[0] = ncol;     sf->vars[j].tau[0] = 1.0;
             sf->vars[j].col[1] = ncol + 1; sf->vars[j].tau[1] = -1.0;
@@ -340,6 +346,13 @@ StdForm *stdform_build(int nvar, int ncon,
         tri_free(&tq);
     }
 
+    if (keep_free) {
+        sf->free_cols = calloc((size_t)(sf->n ? sf->n : 1), sizeof(*sf->free_cols));
+        if (!sf->free_cols) goto qfail;
+        for (int j = 0; j < nvar; j++)
+            if (!sf->vars[j].fixed && !is_fin(lx[j]) && !is_fin(ux[j]))
+                sf->free_cols[sf->vars[j].col[0]] = 1;
+    }
     sf->cfix = cfix;
     return sf;
 
@@ -354,6 +367,15 @@ qfail:
      * again here was a double free. tri_free(&tq) is done by each goto site. */
     stdform_free(sf);
     return NULL;
+}
+
+StdForm *stdform_build(int nvar, int ncon,
+                       const double *c_int,
+                       const int *qi, const int *qj, const double *qv, int nq,
+                       const double *lx, const double *ux,
+                       const double *lc, const double *uc,
+                       const int *col_ptr, const int *sub, const double *val) {
+    return stdform_build_qp(nvar,ncon,c_int,qi,qj,qv,nq,lx,ux,lc,uc,col_ptr,sub,val,0);
 }
 
 /**
@@ -372,6 +394,7 @@ void stdform_free(StdForm *sf) {
     free(sf->Aptr); free(sf->Arow); free(sf->Aval);
     free(sf->Qptr); free(sf->Qrow); free(sf->Qval);
     free(sf->b); free(sf->c);
+    free(sf->free_cols);
     free(sf->rows); free(sf->cols); free(sf->vars);
     free(sf);
 }

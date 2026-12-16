@@ -95,6 +95,16 @@ The runner alternates solver order and records the duration of the
 solve call. Report a timing win when all six solves pass validation
 and the same solver is faster in all three pairs.
 
+The final four QPs use the standard verification command and default
+routing. The example below uses the shared library build for macOS.
+
+```sh
+python3 tools/mittelmann_qp.py --cases QCAPRI QGFRDXPN STADAT1 STADAT3 \
+  --solvers primal --library out/libprimal.dylib --build 'Release -O2' \
+  --tol 1e-8 --runs 3 --limit 60 --wall-limit 60 --memory-limit-mib 8192 \
+  --out out/mittelmann/final-qp
+```
+
 ### Optional conic check
 
 The conic encoding of the quadratic objective is available as an

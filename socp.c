@@ -16,6 +16,7 @@
  * under the License.
  */
 
+#include <time.h>
 #include <stdio.h>
 /* socp.c - primal-dual interior point solver for conic problems
  *
@@ -165,6 +166,26 @@ int socp_solve(int n, int p,
                double tol_gap, double tol_feas, int max_iter,
                double *x, double *y, double *lam)
 {
+    return socp_solve_budget(n,p,E,d,c,ncones,cones,G,h,tol_gap,tol_feas,
+                             max_iter,x,y,lam,NULL);
+}
+
+static int socp_take_iteration(SocpBudget *budget)
+{
+    if (!budget) return 1;
+    if (budget->remaining <= 0 ||
+        (budget->deadline >= 0.0 && (double)clock() >= budget->deadline)) return 0;
+    budget->remaining--;
+    return 1;
+}
+
+int socp_solve_budget(int n, int p,
+               const double *E, const double *d, const double *c,
+               int ncones, const SocpCone *cones,
+               const double *G, const double *h,
+               double tol_gap, double tol_feas, int max_iter,
+               double *x, double *y, double *lam, SocpBudget *budget)
+{
     if (n < 0 || p < 0 || ncones < 0) return OPT_MAXITER;
     int K = 0;
     for (int k = 0; k < ncones; k++) K += cones[k].nmem;
@@ -219,8 +240,8 @@ int socp_solve(int n, int p,
                 for (int k = 0; k < K; k++)
                     for (int j = 0; j < n; j++) if (keep[j] >= 0) G2[(size_t)k * nk + keep[j]] = G[(size_t)k * n + j];
                 for (int j = 0; j < n; j++) if (keep[j] >= 0) c2[keep[j]] = c[j];
-                int st = socp_solve(nk, p, E2, d, c2, ncones, cn, G2, h,
-                                    tol_gap, tol_feas, max_iter, x2, y, lam);
+                int st = socp_solve_budget(nk, p, E2, d, c2, ncones, cn, G2, h,
+                                    tol_gap, tol_feas, max_iter, x2, y, lam, budget);
                 for (int j = 0; j < n; j++) x[j] = (keep[j] >= 0) ? x2[keep[j]] : 0.0;
                 for (int k = 0; k < ncones; k++) free(cnm[k]);
                 free(cn); free(cnm); free(E2); free(G2); free(c2); free(x2);
@@ -282,8 +303,8 @@ int socp_solve(int n, int p,
                     memcpy(E3 + (size_t)rmap[i] * n, E + (size_t)i * n, (size_t)n * sizeof(double));
                     d3[rmap[i]] = d[i];
                 }
-                int st = socp_solve(n, pk, E3, d3, c, ncones, cones, G, h,
-                                    tol_gap, tol_feas, max_iter, x, y2, lam);
+                int st = socp_solve_budget(n, pk, E3, d3, c, ncones, cones, G, h,
+                                    tol_gap, tol_feas, max_iter, x, y2, lam, budget);
                 for (int i = 0; i < p; i++) y[i] = rowkeep[i] ? y2[rmap[i]] : 0.0;
                 free(rmap); free(E3); free(d3); free(y2);
                 free(Qb); free(tmp); free(rowkeep);
@@ -362,6 +383,7 @@ int socp_solve(int n, int p,
     int have_bp = 0; double best_gap = HUGE_VAL;
 
     for (int it = 0; it < max_iter; it++) {
+        if (!socp_take_iteration(budget)) break;
         if (primal_cb_iter_on) primal_cb_iter(34);
         /* residuals */
         for (int i = 0; i < p; i++) {
@@ -1268,31 +1290,38 @@ static int socp_restore_dual(const SpMat *E, const SpMat *G, const SocpCone *con
 static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,const double *c,
                       int ncones,const SocpCone *cones,const double *G,const double *h,
                       double tol_gap,double tol_feas,int max_iter,double *x,double *y,double *lam,
-                      int allow_qd,const SocpCsr *Ec,const SocpCsr *Gc);
+                      int allow_qd,const SocpCsr *Ec,const SocpCsr *Gc,SocpBudget *budget);
 int socp_solve_sparse(int n,int p,const double *E,const double *d,const double *c,
                       int ncones,const SocpCone *cones,const double *G,const double *h,
                       double tol_gap,double tol_feas,int max_iter,double *x,double *y,double *lam)
 {
-    return socp_solve_sparse_impl(n,p,E,d,c,ncones,cones,G,h,tol_gap,tol_feas,max_iter,x,y,lam,1,NULL,NULL);
+    return socp_solve_sparse_impl(n,p,E,d,c,ncones,cones,G,h,tol_gap,tol_feas,max_iter,x,y,lam,1,NULL,NULL,NULL);
 }
 int socp_solve_sparse_production(int n,int p,const double *E,const double *d,const double *c,
                       int ncones,const SocpCone *cones,const double *G,const double *h,
                       double tol_gap,double tol_feas,int max_iter,double *x,double *y,double *lam)
 {
-    return socp_solve_sparse_impl(n,p,E,d,c,ncones,cones,G,h,tol_gap,tol_feas,max_iter,x,y,lam,0,NULL,NULL);
+    return socp_solve_sparse_impl(n,p,E,d,c,ncones,cones,G,h,tol_gap,tol_feas,max_iter,x,y,lam,0,NULL,NULL,NULL);
 }
 int socp_solve_sparse_csr(int n,int p,const SocpCsr *E,const double *d,const double *c,
                       int ncones,const SocpCone *cones,const SocpCsr *G,const double *h,
                       double tol_gap,double tol_feas,int max_iter,double *x,double *y,double *lam,
                       int allow_qd) {
+    return socp_solve_sparse_csr_budget(n,p,E,d,c,ncones,cones,G,h,
+                                        tol_gap,tol_feas,max_iter,x,y,lam,allow_qd,NULL);
+}
+int socp_solve_sparse_csr_budget(int n,int p,const SocpCsr *E,const double *d,const double *c,
+                      int ncones,const SocpCone *cones,const SocpCsr *G,const double *h,
+                      double tol_gap,double tol_feas,int max_iter,double *x,double *y,double *lam,
+                      int allow_qd, SocpBudget *budget) {
     if(!E||!G)return OPT_MAXITER;
     return socp_solve_sparse_impl(n,p,NULL,d,c,ncones,cones,NULL,h,
-                                  tol_gap,tol_feas,max_iter,x,y,lam,allow_qd,E,G);
+                                  tol_gap,tol_feas,max_iter,x,y,lam,allow_qd,E,G,budget);
 }
 static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,const double *c,
                       int ncones,const SocpCone *cones,const double *G,const double *h,
                       double tol_gap,double tol_feas,int max_iter,double *x,double *y,double *lam,
-                      int allow_qd,const SocpCsr *Ec,const SocpCsr *Gc)
+                      int allow_qd,const SocpCsr *Ec,const SocpCsr *Gc,SocpBudget *budget)
 {
     if(n<0||p<0||ncones<0) return OPT_MAXITER;
     int K=0; for(int k=0;k<ncones;k++) K+=cones[k].nmem;
@@ -1412,6 +1441,7 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
     }
     int no_progress=0, blocked=0, recoveries=0;
     for(int it=0;it<max_iter;it++){
+        if (!socp_take_iteration(budget)) break;
         if(primal_cb_iter_on) primal_cb_iter(34);
         if(p>0){sp_row(&SE,xs,rp,p);for(int i=0;i<p;i++)rp[i]-=d[i];}
         sp_row(&SG,xs,rg,K);for(int k=0;k<K;k++)rg[k]+=h[k]-s[k];

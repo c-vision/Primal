@@ -43,21 +43,21 @@ enum { CR_ROWLO = 0, CR_ROWUP = 1, CR_VARLO = 2, CR_VARUP = 3,
  * two incompatible interiors. Only successful reduced solves are used. */
 static int conic_sparse_run(int n,int p,ConicMatrix *E,const double *d,const double *c,
     int nc,const SocpCone *cones,ConicMatrix *G,const double *h,
-    double tg,double tf,int maxit,double *x,double *y,double *lm,int allow_qd) {
+    double tg,double tf,int maxit,double *x,double *y,double *lm,int allow_qd,SocpBudget *budget) {
     SocpCsr er={0},gr={0};int K=0,rc=2;
     for(int k=0;k<nc;k++)K+=cones[k].nmem;
     if(!conic_matrix_csr(E,p,&er)&&!conic_matrix_csr(G,K,&gr))
-        rc=socp_solve_sparse_csr(n,p,&er,d,c,nc,cones,&gr,h,tg,tf,maxit,x,y,lm,allow_qd);
+        rc=socp_solve_sparse_csr_budget(n,p,&er,d,c,nc,cones,&gr,h,tg,tf,maxit,x,y,lm,allow_qd,budget);
     conic_csr_free(&er);conic_csr_free(&gr);return rc;
 }
 static int conic_dense_run(int n,int p,ConicMatrix *E,const double *d,const double *c,
     int nc,const SocpCone *cones,ConicMatrix *G,const double *h,
-    double tg,double tf,int maxit,double *x,double *y,double *lm) {
+    double tg,double tf,int maxit,double *x,double *y,double *lm,SocpBudget *budget) {
     int K=0;for(int k=0;k<nc;k++)K+=cones[k].nmem;
     /* Only the already-selected small dense route materializes a rectangle,
      * and only its active rows, never the future tangent-cut capacity. */
     double *ed=conic_matrix_dense(E,p),*gd=conic_matrix_dense(G,K);
-    int rc=ed&&gd?socp_solve(n,p,ed,d,c,nc,cones,gd,h,tg,tf,maxit,x,y,lm):2;
+    int rc=ed&&gd?socp_solve_budget(n,p,ed,d,c,nc,cones,gd,h,tg,tf,maxit,x,y,lm,budget):2;
     free(ed);free(gd);return rc;
 }
 /* A rotated cone with one fixed positive member is a quadratic epigraph.
@@ -219,12 +219,12 @@ static int conic_solve_fixed(PRIMALtask_t t,
     int n,int p,ConicMatrix *E,const double *d,const double *c,
     int nc,const SocpCone *cones,ConicMatrix *G,const double *h,
     const int *kind,const int *idx,double tg,double tf,int maxit,
-    double *x,double *y,double *lm,int direct_only) {
+    double *x,double *y,double *lm,int direct_only,SocpBudget *budget) {
     int nf=0,K=0;
     for(int j=0;j<t->numvar;j++)if(t->bkx[j]==PRIMAL_BK_FX)nf++;
     for(int k=0;k<nc;k++)K+=cones[k].nmem;
     if(!nf||nf>=n)
-        return direct_only ? 1 : conic_sparse_run(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,1);
+        return direct_only ? 1 : conic_sparse_run(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,1,budget);
     conic_matrix_sort(E);conic_matrix_sort(G);
     int nr=n-nf,pr=0,kr=0,ncr=0,rc=-1;
     int *cols=malloc((size_t)nr*sizeof(int)),*rows=malloc((size_t)(p?p:1)*sizeof(int));
@@ -288,7 +288,7 @@ static int conic_solve_fixed(PRIMALtask_t t,
         if (getenv("GMB_DBG")) fprintf(stderr, "  [route] fixed rotated SOC epigraphs\n");
         rc = 0;
     } else if (!direct_only) {
-        rc=conic_sparse_run(nr,pr,Er,dr,cr,ncr,cc,Gr,hr,gap_limit,feas_limit,maxit,xr,yr,lr,1);
+        rc=conic_sparse_run(nr,pr,Er,dr,cr,ncr,cc,Gr,hr,gap_limit,feas_limit,maxit,xr,yr,lr,1,budget);
     }
     if(rc==0) {
         for(int j=0;j<t->numvar;j++)if(t->bkx[j]==PRIMAL_BK_FX)x[j]=t->blx[j];
@@ -320,7 +320,7 @@ done:
     free(cols);free(rows);free(crow);conic_matrix_free(Er);free(dr);conic_matrix_free(Gr);free(hr);
     free(cr);free(xr);free(yr);free(lr);free(cc);free(map);free(station);
     if (rc == 0) return 0;
-    return direct_only ? 1 : conic_sparse_run(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,1);
+    return direct_only ? 1 : conic_sparse_run(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,1,budget);
 }
 
 /* ---- nonlinear cones (PEXP/DEXP/PPOW/RPOW): tangent cuts ----
@@ -420,19 +420,22 @@ int expp_add_cut(int type, double alpha, const int *mem,
     return nc;
 }
 
-static PRIMALrescodee optimize_conic_impl(PRIMALtask_t t, int s);
+static PRIMALrescodee optimize_conic_impl(PRIMALtask_t t, int s, SocpBudget *budget);
 /* Wrapper: fires the BEGIN/END conic callbacks around the implementation. */
-PRIMALrescodee optimize_conic(PRIMALtask_t t, int s) {
+PRIMALrescodee optimize_conic_budget(PRIMALtask_t t, int s, SocpBudget *budget) {
     iter_cb_begin(t);
     cb_fire(t, PRIMAL_CALLBACK_BEGIN_CONIC);
-    PRIMALrescodee r = optimize_conic_impl(t, s);
+    PRIMALrescodee r = optimize_conic_impl(t, s, budget);
     cb_fire(t, PRIMAL_CALLBACK_END_CONIC);
     iter_cb_end();
     return r;
 }
+PRIMALrescodee optimize_conic(PRIMALtask_t t, int s) {
+    return optimize_conic_budget(t,s,NULL);
+}
 /* Builds the conic outer approximation (tangent cuts for nonlinear cones,
  * big-M rows for PSD bars) and iterates until the stopping test holds. */
-static PRIMALrescodee optimize_conic_impl(PRIMALtask_t t, int s) {
+static PRIMALrescodee optimize_conic_impl(PRIMALtask_t t, int s, SocpBudget *budget) {
     int nvar = t->numvar, ncon = t->numcon;
 
     if (t->has_qobj)
@@ -798,6 +801,11 @@ static PRIMALrescodee optimize_conic_impl(PRIMALtask_t t, int s) {
         double tol_out = (t->tol_co_pfeas < t->tol_co_dfeas) ? t->tol_co_pfeas : t->tol_co_dfeas;
         double tolv_psd = 1e-9 * (1.0 + (double)maxbardim);
         for (int round = 0;; round++) {
+            if (budget && (budget->remaining <= 0 ||
+                (budget->deadline >= 0.0 && (double)clock() >= budget->deadline))) {
+                rcs = PRIMAL_RES_TRM_MAX_ITER;
+                break;
+            }
             /* cut rows: slots [r_cut, r_cut+nCutAll) */
             if (nCutAll > 0)
                 conic_matrix_clear(G,r_cut);
@@ -891,11 +899,11 @@ static PRIMALrescodee optimize_conic_impl(PRIMALtask_t t, int s) {
             int st = iterative_sparse || direct_rotated
                 ? conic_solve_fixed(t,
                     ntot,neq,E,d,c,ncones_solver,cones,G,h,rowKind,rowIdx,
-                    t->tol_co_gap,tol_out,iter_cap(t->max_iter_intpnt),xs,ys,lm,!iterative_sparse)
+                    t->tol_co_gap,tol_out,iter_cap(t->max_iter_intpnt),xs,ys,lm,!iterative_sparse,budget)
                 : 1;
             if (!sparse_conic && st != 0)
                 st = conic_dense_run(ntot,neq,E,d,c,ncones_solver,cones,G,h,
-                    t->tol_co_gap,tol_out,iter_cap(t->max_iter_intpnt),xs,ys,lm);
+                    t->tol_co_gap,tol_out,iter_cap(t->max_iter_intpnt),xs,ys,lm,budget);
             /* A dense solve that fails gets one sparse attempt on the same
              * system before the round gives up; only a SUCCESS replaces its
              * status, so a model the dense path cannot answer (an infeasible
@@ -910,7 +918,7 @@ static PRIMALrescodee optimize_conic_impl(PRIMALtask_t t, int s) {
              * T212 node still failed at -O0 and under sanitizers. */
             if (st != 0 && !sparse_conic && !prefer_sparse &&
                 conic_sparse_run(ntot, neq, E, d, c, ncones_solver, cones, G, h,
-                                  t->tol_co_gap, tol_out, iter_cap(t->max_iter_intpnt), xs, ys, lm,0) == 0)
+                                  t->tol_co_gap, tol_out, iter_cap(t->max_iter_intpnt), xs, ys, lm,0,budget) == 0)
                 st = 0;
             if (st != 0) {
                 /* No point is published here. The iterate socp_solve left in

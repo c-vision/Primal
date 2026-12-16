@@ -430,11 +430,10 @@ CONT-300 and EXDATA report medians of three verified Primal runs.
 #### Mittelmann QP corpus
 
 The campaign and follow-ups through 2026-12-15 cover all 138 original
-Maros–Mészáros QPS files. Primal verifies **134** optima and HiGHS verifies
-**30** at `1e-8`. The latest follow-ups recovered 16 more optima and
-verified the four instances that needed exact fixed-column coefficient
-reconstruction. Four Primal instances still reach the iteration limit.
-QCAPRI also verifies through the optional conic encoding.
+Maros–Mészáros QPS files. Primal verifies **138 of 138** optima with its
+default routing and HiGHS verifies **30** at `1e-8`. The final four
+instances, QCAPRI, QGFRDXPN, STADAT1 and STADAT3, each passed three
+serial runs with a 60 s deadline and an 8 GiB memory limit.
 The table lists the **24** cases where both solvers passed the original
 KKT checks and Primal was faster in each of three alternating runs.
 [All 138 results and protocol](BENCHMARKS.md#campagna-mittelmann-sui-138-qp)

@@ -84,6 +84,8 @@ typedef struct {
     void *context;
     int *remaining_iterations;
     int try_unscaled;
+    const unsigned char *free_cols;
+    int (*polish)(void *context, const double *x, const double *y);
 } IpmQpCheck;
 int ipm_solve_qp_csc_checked(const int *Aptr, const int *Arow, const double *Aval,
                      const int *Qptr, const int *Qrow, const double *Qval,

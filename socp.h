@@ -41,11 +41,22 @@ typedef struct {
     double *val;
 } SocpCsr;
 
+/* Shared by the dense and sparse attempts of a bounded rescue solve. */
+typedef struct {
+    double deadline;           /* Absolute clock() ticks, negative if unset. */
+    int remaining;
+} SocpBudget;
+
 int socp_solve_sparse_csr(int n, int p, const SocpCsr *E,
                const double *d, const double *c, int ncones,
                const SocpCone *cones, const SocpCsr *G, const double *h,
                double tol_gap, double tol_feas, int max_iter,
                double *x, double *y, double *lambda, int allow_qd);
+int socp_solve_sparse_csr_budget(int n, int p, const SocpCsr *E,
+               const double *d, const double *c, int ncones,
+               const SocpCone *cones, const SocpCsr *G, const double *h,
+               double tol_gap, double tol_feas, int max_iter,
+               double *x, double *y, double *lambda, int allow_qd, SocpBudget *budget);
 
 /* Internal cone ratio test, shared by both engines; exposed for exact
  * geometric regression tests. type 0 = R+, type 1 = SOC. */
@@ -61,6 +72,12 @@ int socp_solve(int n, int p,
                const double *G, const double *h,
                double tol_gap, double tol_feas, int max_iter,
                double *x /*n*/, double *y /*p*/, double *lam /*K*/);
+int socp_solve_budget(int n, int p,
+               const double *E, const double *d, const double *c,
+               int ncones, const SocpCone *cones,
+               const double *G, const double *h,
+               double tol_gap, double tol_feas, int max_iter,
+               double *x /*n*/, double *y /*p*/, double *lam /*K*/, SocpBudget *budget);
 
 /* Same problem and SAME augmented KKT system as socp_solve, but M is assembled
  * sparsely and factored with the sparse LU (splu_factor) instead of a dense

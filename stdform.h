@@ -68,6 +68,7 @@ typedef struct {
     SfrRow *rows;         /* m */
     SfrCol *cols;         /* n */
     SfrVar *vars;         /* nvar */
+    unsigned char *free_cols; /* Optional mask of unrestricted QP columns. */
 } StdForm;
 
 /* Bounds use +/- INFINITY convention. A is given by columns (CSC): col_ptr has
@@ -80,6 +81,12 @@ StdForm *stdform_build(int nvar, int ncon,
                        const double *lx, const double *ux,
                        const double *lc, const double *uc,
                        const int *col_ptr, const int *sub, const double *val);
+StdForm *stdform_build_qp(int nvar, int ncon,
+                       const double *c_int,
+                       const int *qi, const int *qj, const double *qv, int nq,
+                       const double *lx, const double *ux,
+                       const double *lc, const double *uc,
+                       const int *col_ptr, const int *sub, const double *val, int keep_free);
 /* Release a standard-form problem and all its sparse arrays. NULL-safe. */
 void stdform_free(StdForm *sf);
 

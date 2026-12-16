@@ -208,6 +208,45 @@ If any check exceeds the requested tolerance, the IPM continues
 within its remaining budget. Test T364 checks that a rejected
 candidate triggers another iteration and a fresh check.
 
+### Unrestricted variables in sparse QPs
+
+For a diagonal convex QP whose original variables are all free,
+the sparse IPM can keep a single column per unrestricted variable.
+Only nonnegative columns, such as inequality slacks, contribute to
+the barrier and the fraction-to-boundary step. An unrestricted column
+instead satisfies its stationarity equation with zero bound price.
+Its entry of the complementarity diagonal is zero, with a small
+factorization shift for zero curvature. The original KKT check
+uses the task Hessian. Keeping one column avoids the redundant pair
+of opposite columns from the substitution $x_j=x_j^+-x_j^-$.
+Test T366 checks negative unrestricted values and their prices.
+
+### Feasibility projection and conic recovery
+
+When a nearly stationary candidate mainly misses the original
+equalities, PRIMAL can correct the primal point. Let $B$ be the
+row-scaled matrix of original equalities and $d$ their scaled
+right-hand side. One correction solves
+
+$$
+(BB^T+\delta I)w=d-Bx,\qquad x\gets x+B^Tw .
+$$
+
+The positive shift keeps the solve defined for dependent rows.
+PRIMAL recomputes the residual between corrections. It reconstructs
+the variable prices and accepts the projected point only when the
+original bounds, stationarity, complementarity and gap meet the task
+tolerances. A small correction to $Bx$ can still affect the objective
+gap when equality prices have large magnitudes.
+
+If a small sparse QP stalls and its Hessian is dense on a limited
+support, PRIMAL can use the [rotated-cone encoding](qcqp_encoding.md)
+of its quadratic objective.
+The SOCP consumes the remaining Newton iterations and uses the same
+deadline. Its solution is mapped back and checked against the original
+QP before publication. Test T367 checks the shared iteration budget
+and deadline.
+
 The solver checks each direction in the regularized equations. It reuses the
 factor for one refinement with conventional regularization and up to five
 with exact complementarity. If a pivot fails with exact complementarity,

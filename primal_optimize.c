@@ -95,7 +95,8 @@ typedef struct {
     const double *rs, *ds, *bt_lx, *bt_ux, *bt_locoef, *bt_upcoef;
     const int *bt_lorow, *bt_uprow;
     PRIMALtask_t task;
-    int sense, refine_prices;
+    int sense, refine_prices, polished, polish_tries;
+    double polished_dual;
     size_t num_lifts;
     QpBoundLift *lifts;
     double *work;
@@ -171,6 +172,59 @@ static int qp_measure_side(double value, double price, double lo, double up,
     return 1;
 }
 
+/* Remove prices on absent variable sides. Their magnitudes are precisely
+ * the stationarity error introduced by this projection. */
+static int qp_project_bound_prices(PRIMALtask_t t, int sense, const double *Qx, double *z)
+{
+    double scale = 0.0, error = 0.0;
+    for (int j = 0; j < t->numvar; j++) {
+        double lo, up;
+        bound_range(t->bkx[j],t->blx[j],t->bux[j],&lo,&up);
+        double at_y = -sense*(t->c[j]+Qx[j])-z[j];
+        scale = fmax(scale,fmax(fabs(at_y),fmax(fabs(z[j]),fmax(fabs(Qx[j]),fabs(t->c[j])))));
+        if ((z[j] < 0.0 && !isfinite(lo)) || (z[j] > 0.0 && !isfinite(up))) {
+            error = fmax(error,fabs(z[j]));
+            z[j] = 0.0;
+        }
+    }
+    return isfinite(scale) && error <= t->tol_qo_dfeas*(1.0+scale);
+}
+
+static int qp_measure_original(PRIMALtask_t t, int sense, const double *x,
+                                const double *y, double *z, const double *Qx,
+                                double *ax, int refine_prices, double primal_tol,
+                                double *dual_value)
+{
+    int n = t->numvar, m = t->numcon;
+    memset(ax, 0, (size_t)m*sizeof(*ax));
+    double half_q = 0.0, primal = 0.0;
+    for (int j = 0; j < n; j++) {
+        half_q += x[j]*Qx[j];
+        primal += t->c[j]*x[j];
+        const Col *col = &t->cols[j];
+        for (int k = 0; k < col->nz; k++) ax[col->sub[k]] += col->val[k]*x[j];
+    }
+    half_q *= 0.5*sense;
+    primal = sense*primal+half_q;
+    double dual = -half_q, comp = 0.0, ignored;
+    if (refine_prices) qp_refine_bound_prices(t, x, y, z, primal, half_q, &ignored);
+    for (int i = 0; i < m; i++) {
+        double lo, up;
+        bound_range(t->bkc[i], t->blc[i], t->buc[i], &lo, &up);
+        if (!qp_measure_side(ax[i], y[i], lo, up, primal_tol, t->tol_qo_dfeas,
+                             &dual, &comp)) return 0;
+    }
+    for (int j = 0; j < n; j++) {
+        double lo, up;
+        bound_range(t->bkx[j], t->blx[j], t->bux[j], &lo, &up);
+        if (!qp_measure_side(x[j], z[j], lo, up, primal_tol, t->tol_qo_dfeas,
+                             &dual, &comp)) return 0;
+    }
+    double gap_tol = t->tol_qo_gap*(1.0+fmax(fabs(primal), fabs(dual)));
+    if (dual_value) *dual_value = dual;
+    return isfinite(primal) && isfinite(dual) && fabs(primal-dual) <= gap_tol && comp <= gap_tol;
+}
+
 /* A standard-form gap can differ from the original gap after shifting
  * bounds and replacing prices through postsolve. Reconstruct the candidate
  * with the same operations as publication, without writing task buffers. */
@@ -186,38 +240,156 @@ static int qp_stop_original(void *context, const double *xt, const double *ystd)
     task_Qx(t, x, Qx);
     std_dual_prices(post, x, ystd, Qx, y, z);
 
-    memset(ax, 0, (size_t)m*sizeof(*ax));
-    double half_q = 0.0, primal = 0.0;
+    return qp_measure_original(t, sense, x, y, z, Qx, ax, post->refine_prices, t->tol_qo_pfeas, NULL);
+}
+
+/* Project onto the original equalities using the scaled normal equations.
+ * The regularization handles dependent rows. Recompute the residual after
+ * each correction and check every original side before publishing. */
+static int qp_polish_equalities(void *context, const double *xt, const double *ystd)
+{
+    StdPostsolve *post = context;
+    PRIMALtask_t t = post->task;
+    int n = t->numvar, m = t->numcon, sense = post->sense, neq = 0;
+    if (post->polish_tries >= 4 ||
+        (t->opt_deadline >= 0.0 && (double)clock() >= t->opt_deadline)) return 0;
+    double *x = post->work, *Qx = x+n, *z = Qx+n, *y = z+n, *ax = y+m;
+    stdform_map_x(post->sf, xt, x);
+    for (int j = 0; j < n; j++) x[j] *= post->ds[j];
+    memset(Qx, 0, (size_t)n*sizeof(*Qx));
+    task_Qx(t, x, Qx);
+    std_dual_prices(post, x, ystd, Qx, y, z);
+    double polish_tol = fmin(1e-5,1024.0*t->tol_qo_pfeas);
+    if (!qp_project_bound_prices(t,sense,Qx,z) ||
+        !qp_measure_original(t,sense,x,y,z,Qx,ax,0,polish_tol,NULL))
+        return 0;
+
+    int eqmap[1200];
+    for (int i = 0; i < m; i++)
+        eqmap[i] = t->bkc[i] == PRIMAL_BK_FX ? neq++ : -1;
+    if (!neq) return 0;
+    int repair = 0;
+    for (int i = 0; i < m; i++)
+        if (eqmap[i] >= 0 && fabs(ax[i]-t->blc[i]) >
+            t->tol_qo_pfeas*(1.0+fabs(t->blc[i]))) repair = 1;
+    if (!repair) return 0;
+    post->polish_tries++;
+
+    double *work = calloc((size_t)neq*(neq+2),sizeof(*work));
+    if (!work) return 0;
+    double *normal = work, *scale = normal+(size_t)neq*neq, *rhs = scale+neq;
     for (int j = 0; j < n; j++) {
-        half_q += x[j]*Qx[j];
-        primal += t->c[j]*x[j];
         const Col *col = &t->cols[j];
-        for (int k = 0; k < col->nz; k++) ax[col->sub[k]] += col->val[k]*x[j];
+        for (int k = 0; k < col->nz; k++) {
+            int i = eqmap[col->sub[k]];
+            if (i >= 0) scale[i] = fmax(scale[i],fabs(col->val[k]));
+        }
     }
-    half_q *= 0.5*sense;
-    primal = sense*primal+half_q;
-    double dual = -half_q, comp = 0.0, ignored;
-    if (post->refine_prices) qp_refine_bound_prices(t, x, y, z, primal, half_q, &ignored);
-    for (int i = 0; i < m; i++) {
-        double lo, up;
-        bound_range(t->bkc[i], t->blc[i], t->buc[i], &lo, &up);
-        if (!qp_measure_side(ax[i], y[i], lo, up, t->tol_qo_pfeas, t->tol_qo_dfeas,
-                             &dual, &comp)) return 0;
-    }
+    for (int i = 0; i < neq; i++) scale[i] = scale[i] > 0.0 ? 1.0/scale[i] : 1.0;
     for (int j = 0; j < n; j++) {
-        double lo, up;
-        bound_range(t->bkx[j], t->blx[j], t->bux[j], &lo, &up);
-        if (!qp_measure_side(x[j], z[j], lo, up, t->tol_qo_pfeas, t->tol_qo_dfeas,
-                             &dual, &comp)) return 0;
+        const Col *col = &t->cols[j];
+        for (int k = 0; k < col->nz; k++) {
+            int i = eqmap[col->sub[k]];
+            if (i < 0) continue;
+            double a = col->val[k]*scale[i];
+            for (int l = 0; l < col->nz; l++) {
+                int r = eqmap[col->sub[l]];
+                if (r >= 0 && r <= i) normal[(size_t)i*neq+r] += a*scale[r]*col->val[l];
+            }
+        }
     }
-    double gap_tol = t->tol_qo_gap*(1.0+fmax(fabs(primal), fabs(dual)));
-    return isfinite(primal) && isfinite(dual) && fabs(primal-dual) <= gap_tol && comp <= gap_tol;
+    for (int i = 0; i < neq; i++) normal[(size_t)i*neq+i] += 1e-10;
+    SpChol *factor = spchol_factor_dense(neq,normal);
+    for (int step = 0; factor && step < 3; step++) {
+        if (t->opt_deadline >= 0.0 && (double)clock() >= t->opt_deadline) break;
+        for (int i = 0; i < m; i++) if (eqmap[i] >= 0) {
+            int r = eqmap[i];
+            rhs[r] = scale[r]*(t->blc[i]-ax[i]);
+        }
+        if (spchol_solve(factor,rhs)) break;
+        for (int j = 0; j < n; j++) {
+            const Col *col = &t->cols[j];
+            double dx = 0.0;
+            for (int k = 0; k < col->nz; k++) {
+                int r = eqmap[col->sub[k]];
+                if (r >= 0) dx += col->val[k]*scale[r]*rhs[r];
+            }
+            x[j] += dx;
+        }
+        memset(Qx,0,(size_t)n*sizeof(*Qx));
+        task_Qx(t,x,Qx);
+        std_dual_prices(post,x,ystd,Qx,y,z);
+        if (qp_project_bound_prices(t,sense,Qx,z) &&
+            qp_measure_original(t,sense,x,y,z,Qx,ax,0,t->tol_qo_pfeas,&post->polished_dual)) {
+            post->polished = 1;
+            break;
+        }
+    }
+    spchol_free(factor);
+    free(work);
+    return post->polished;
+}
+
+/* Only small, low-support convex QPs qualify for the conic rescue.
+ * The candidate must pass the original row, bound and gap checks. */
+static int qp_conic_rescue(PRIMALtask_t t, int sense, int *remaining)
+{
+    int n = t->numvar, m = t->numcon;
+    if (n > 400 || m > 1200 || *remaining < 24 ||
+        (t->opt_deadline >= 0.0 && (double)clock() >= t->opt_deadline)) return 0;
+    unsigned char support[400] = {0};
+    size_t entries = 0;
+    for (int k = 0; k < t->qt_n; k++) if (t->qt_v[k] != 0.0) {
+        support[t->qt_i[k]] = support[t->qt_j[k]] = 1;
+        entries += t->qt_i[k] == t->qt_j[k] ? 1 : 2;
+    }
+    int active = 0;
+    for (int j = 0; j < n; j++) active += support[j];
+    /* Prefer the unscaled sparse QP retry when its Hessian remains
+     * sparse even after removing the zero columns. */
+    if (!active || active > 128 || (double)entries <= 0.3*active*active) return 0;
+
+    double *work = calloc((size_t)2*n+(size_t)2*m,sizeof(*work));
+    if (!work) return 0;
+    double *Qx = work, *z = Qx+n, *y = z+n, *ax = y+m;
+    SocpBudget budget = { t->opt_deadline, *remaining };
+    PRIMALrescodee rc = optimize_quad_budget(t,sense,&budget);
+    *remaining = budget.remaining;
+    int accepted = 0;
+    if (rc == PRIMAL_RES_OK && t->has_sol && t->solsta == PRIMAL_SOL_STA_OPTIMAL) {
+        task_Qx(t,t->x,Qx);
+        for (int i = 0; i < m; i++) y[i] = sense*t->y[i];
+        for (int j = 0; j < n; j++) {
+            const Col *col = &t->cols[j];
+            double price = -sense*(t->c[j]+Qx[j]);
+            for (int k = 0; k < col->nz; k++) price -= col->val[k]*y[col->sub[k]];
+            z[j] = price;
+        }
+        double dual;
+        accepted = qp_project_bound_prices(t,sense,Qx,z) &&
+            qp_measure_original(t,sense,t->x,y,z,Qx,ax,0,t->tol_qo_pfeas,&dual);
+        if (accepted) {
+            t->dobj = t->cfix+sense*dual;
+            for (int j = 0; j < n; j++) {
+                t->slx[j] = fmin(0.0,sense*z[j]);
+                t->sux[j] = fmax(0.0,sense*z[j]);
+            }
+            tlog(t,"optimal solution found (certified conic QP rescue)\n");
+        }
+    }
+    if (!accepted) {
+        t->has_sol = 0;
+        t->solsta = PRIMAL_SOL_STA_UNKNOWN;
+    }
+    free(work);
+    return accepted;
 }
 
 /* Route the task to the engine selected by its model shape (MIP, SDP, conic,
  * QP or LP/QP), after validating ranged bounds and preparing the solve
  * buffers. Returns the engine's result code. */
-static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *remaining) {
+static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int allow_free,
+                                     int *remaining) {
     if (!t) return PRIMAL_RES_ERR_NULL;
     int nvar = t->numvar, ncon = t->numcon;
     int s = (t->sense == PRIMAL_OPTIMIZE_MAXIMIZE) ? -1 : 1;
@@ -433,8 +605,33 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
         }
     }
 
-    StdForm *sf = stdform_build(nvar, ncon, ci, t->qt_i, t->qt_j, sqv,
-                                hasQ ? t->qt_n : 0, lx, ux, lc, uc, ptr, sub, aval);
+    /* Use a single column for free variables on the sparse diagonal QP
+     * path. The dense and simplex routes require nonnegative columns. */
+    int keep_free = allow_free && hasQ && nvar > 150 &&
+        t->optimizer == PRIMAL_OPTIMIZER_FREE && !t->has_warm &&
+        t->intpnt_max_cor < 0;
+    for (int j = 0; keep_free && j < nvar; j++) keep_free = t->bkx[j] == PRIMAL_BK_FR;
+    for (int k = 0; keep_free && k < t->qt_n; k++)
+        keep_free = t->qt_i[k] == t->qt_j[k] && s*t->qt_v[k] >= 0.0;
+    int nq = hasQ ? t->qt_n : 0;
+    StdForm *sf = stdform_build_qp(nvar, ncon, ci, t->qt_i, t->qt_j, sqv, nq,
+                                  lx, ux, lc, uc, ptr, sub, aval, keep_free);
+    if (sf && keep_free) {
+        int unrestricted = 0;
+        for (int j = 0; j < sf->n; j++) unrestricted += sf->free_cols[j] != 0;
+        if (!unrestricted) {
+            free(sf->free_cols);
+            sf->free_cols = NULL;
+            keep_free = 0;
+        } else if (unrestricted == sf->n ||
+                   std_route_method(1, sf->m, sf->n, sf->Aptr[sf->n],
+                                    sf->Qptr[sf->n], t) != 3) {
+            stdform_free(sf);
+            keep_free = 0;
+            sf = stdform_build(nvar, ncon, ci, t->qt_i, t->qt_j, sqv, nq,
+                               lx, ux, lc, uc, ptr, sub, aval);
+        }
+    }
     free(ci); free(lx); free(ux); free(lc); free(uc);
     if (!sf) {
         free(ptr); free(sub); free(aval); free(sqv);
@@ -476,7 +673,7 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
     }
     int method = std_route_method(hasQ, msolve, nsolve, hasQ ? As_ptr[nsolve] : 0,
                                   Qs_ptr ? Qs_ptr[nsolve] : 0, t);
-    int try_unscaled = equilibrate && t->scaling && method == 3 &&
+    int try_unscaled = equilibrate && !keep_free && t->scaling && method == 3 &&
         t->optimizer == PRIMAL_OPTIMIZER_FREE && !t->has_warm && !t->cbfn && !t->progcb;
     if (try_unscaled) {
         int scaled = 0;
@@ -484,6 +681,10 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
         for (int j = 0; j < nvar; j++) scaled |= ds[j] != 1.0;
         try_unscaled = scaled;
     }
+
+    int can_rescue_conic = hasQ && method == 3 && t->optimizer == PRIMAL_OPTIMIZER_FREE &&
+        !t->has_warm && !t->cbfn && !t->progcb && t->intpnt_max_cor < 0 &&
+        t->lower_obj_cut < -0.5*DBL_MAX && t->upper_obj_cut > 0.5*DBL_MAX;
 
     /* warm start: map the user (x,y) into the std space for the IPM */
     double *x0 = NULL, *y0 = NULL;
@@ -563,6 +764,7 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
                 (double)(clock() - g_phase_t0) / (double)CLOCKS_PER_SEC);
         g_phase_t0 = clock();
     }
+    int used_polish = 0;
     if (pre) {
         double *xred = (double *)calloc((size_t)(nsolve > 0 ? nsolve : 1), sizeof(double));
         double *yred = (double *)calloc((size_t)(msolve > 0 ? msolve : 1), sizeof(double));
@@ -603,7 +805,8 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
             check = (IpmQpCheck){
                 .rows = rows, .accept = qp_stop_original, .context = &post,
                 .remaining_iterations = (method == 3 || !equilibrate) ? remaining : NULL,
-                .try_unscaled = try_unscaled
+                .try_unscaled = try_unscaled, .free_cols = sf->free_cols,
+                .polish = method == 3 && ncon <= 1200 ? qp_polish_equalities : NULL
             };
         }
         if (hasQ && sf->m > 0 && (!rows || !post.work)) status = STD_MEMORY;
@@ -615,6 +818,10 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
             status = solve_std_routed_checked(sf->Aptr, sf->Arow, sf->Aval, sf->Qptr, sf->Qrow, sf->Qval,
                                       sf->m, sf->n, sf->b, sf->c, t,
                                       xt, ystd, zst, x0, y0, method, own_y, own_x, &check);
+        if (status == STD_OPT && post.polished) {
+            memcpy(t->x,post.work,(size_t)nvar*sizeof(*t->x));
+            used_polish = 1;
+        }
         free(post.work);
         free(rows);
         if (status != STD_OPT && status != STD_MEMORY) {
@@ -643,16 +850,19 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
     }
 
     /* primal solution: map + column descaling (x_orig = D x') */
-    stdform_map_x(sf, xt, t->x);
-    for (int j = 0; j < nvar; j++) t->x[j] *= ds[j];
+    if (!used_polish) {
+        stdform_map_x(sf, xt, t->x);
+        for (int j = 0; j < nvar; j++) t->x[j] *= ds[j];
+    }
 
 
     status = ray_publish(t, sf, rs, ds, yray, xray, status);
     free(yray); free(xray);
 
     if (status != STD_OPT) {
-        int retry = status == STD_STALLED && try_unscaled &&
-            *remaining < iter_cap(t->max_iter_intpnt) && *remaining >= 24 &&
+        int retry = status == STD_STALLED &&
+            (keep_free || (try_unscaled && *remaining < iter_cap(t->max_iter_intpnt))) &&
+            *remaining >= 24 &&
             !ipm_obj_cut_hit() &&
             (t->opt_deadline < 0.0 || (double)clock() < t->opt_deadline);
         /* Not optimal: report the status the measurement leaves behind; the
@@ -670,23 +880,35 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
         /* a verdict without its vector stays readable in getprosta (primal.h) */
         if (status == STD_INFEASIBLE && !t->has_dray) t->prosta = PRIMAL_PRO_STA_PRIM_INFEAS;
         else if (status == STD_UNBOUNDED && !t->has_pray) t->prosta = PRIMAL_PRO_STA_DUAL_INFEAS;
-        if (!retry)
-            tlog(t, status == STD_INFEASIBLE ? (t->has_dray ? "primal infeasible\n"
-                                                            : "primal infeasible (ray not certified)\n")
-                  : status == STD_UNBOUNDED ? (t->has_pray ? "dual infeasible (unbounded)\n"
-                                                           : "dual infeasible (ray not certified)\n")
-                  : status == STD_MEMORY ? "out of memory\n" : "iteration limit\n");
         free(xt); free(ystd); free(zst); free(rs); free(ds);
         stdform_free(sf); free(ptr); free(sub); free(aval); free(sqv);
         free(bt_lorow); free(bt_uprow); free(bt_locoef); free(bt_upcoef); free(bt_lx); free(bt_ux);
         free(post.lifts);
-        if (status == STD_INFEASIBLE) return PRIMAL_RES_ERR_INFEASIBLE;
-        if (status == STD_UNBOUNDED) return PRIMAL_RES_ERR_UNBOUNDED;
-        if (status == STD_MEMORY) return PRIMAL_RES_ERR_ALLOC;
-        if (retry) {
-            tlog(t, "retrying sparse QP without equilibration\n");
-            return opt_routes_impl(t, 0, remaining);
+        if (status == STD_INFEASIBLE) {
+            tlog(t,t->has_dray ? "primal infeasible\n" : "primal infeasible (ray not certified)\n");
+            return PRIMAL_RES_ERR_INFEASIBLE;
         }
+        if (status == STD_UNBOUNDED) {
+            tlog(t,t->has_pray ? "dual infeasible (unbounded)\n" : "dual infeasible (ray not certified)\n");
+            return PRIMAL_RES_ERR_UNBOUNDED;
+        }
+        if (status == STD_MEMORY) {
+            tlog(t,"out of memory\n");
+            return PRIMAL_RES_ERR_ALLOC;
+        }
+        if (can_rescue_conic && *remaining < iter_cap(t->max_iter_intpnt) &&
+            !ipm_obj_cut_hit() && qp_conic_rescue(t,s,remaining))
+            return PRIMAL_RES_OK;
+        if (retry && *remaining >= 24 &&
+            (t->opt_deadline < 0.0 || (double)clock() < t->opt_deadline)) {
+            if (keep_free) {
+                tlog(t, "retrying sparse QP with split free variables\n");
+                return opt_routes_impl(t, equilibrate, 0, remaining);
+            }
+            tlog(t, "retrying sparse QP without equilibration\n");
+            return opt_routes_impl(t, 0, 0, remaining);
+        }
+        tlog(t, "iteration limit\n");
         return PRIMAL_RES_TRM_MAX_ITER;
     }
 
@@ -706,6 +928,7 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
     double xQx = 0.0;
     if (Qxv) { task_Qx(t, t->x, Qxv); for (int j = 0; j < nvar; j++) xQx += t->x[j] * Qxv[j]; }
     std_dual_prices(&post, t->x, ystd, Qxv, ymin, zmin);
+    if (used_polish) qp_project_bound_prices(t, s, Qxv, zmin);
     free(post.lifts);
     free(bt_lorow); free(bt_uprow); free(bt_locoef); free(bt_upcoef); free(bt_lx); free(bt_ux);
 
@@ -717,7 +940,7 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
     t->pobj = po;
 
     double refined_dual = 0.0;
-    int refined = post.refine_prices &&
+    int refined = !used_polish && post.refine_prices &&
         qp_refine_bound_prices(t, t->x, ymin, zmin, s*(po-t->cfix), 0.5*s*xQx, &refined_dual);
 
     /* reported duals: y = s*ymin, z = s*zmin; sign-split into slc/suc/slx/sux */
@@ -753,11 +976,12 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
     /* cfix is in pobj (above) and in neither sum: without it the published dual
      * is the dual of the model minus its constant. Added unscaled because it is
      * a term of the objective as written, not of the min-normalized one. */
-    t->dobj = s * (refined ? refined_dual : dob) + t->cfix;
+    t->dobj = s * (used_polish ? post.polished_dual : (refined ? refined_dual : dob)) + t->cfix;
 
     t->has_sol = 1;
     t->solsta = PRIMAL_SOL_STA_OPTIMAL;
-    tlog(t, "optimal solution found\n");
+    tlog(t, used_polish ? "optimal solution found (equality projection)\n" :
+                          "optimal solution found\n");
 
     free(ymin); free(zmin); free(Qxv); free(rs); free(ds);
     free(xt); free(ystd); free(zst);
@@ -768,7 +992,7 @@ static PRIMALrescodee opt_routes_impl(PRIMALtask_t t, int equilibrate, int *rema
 
 PRIMALrescodee opt_routes(PRIMALtask_t t) {
     int remaining = t ? iter_cap(t->max_iter_intpnt) : 0;
-    return opt_routes_impl(t, 1, &remaining);
+    return opt_routes_impl(t, 1, 1, &remaining);
 }
 
 /* =====================================================================

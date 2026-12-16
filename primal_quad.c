@@ -131,7 +131,13 @@ PRIMALrescodee bar_copy(PRIMALtask_t src, PRIMALtask_t dst) {
  * PRIMAL_RES_OK, on a model whose feasible set (or objective) is not the one
  * the user wrote.  Eigenvalues below that threshold stay rank deficiency.
  * ===================================================================== */
-static PRIMALrescodee quad_encode_task(PRIMALtask_t t, PRIMALtask_t *shadow_out) {
+static int quad_budget_expired(const SocpBudget *budget)
+{
+    return budget && budget->deadline >= 0.0 && (double)clock() >= budget->deadline;
+}
+
+static PRIMALrescodee quad_encode_task(PRIMALtask_t t, PRIMALtask_t *shadow_out,
+                                      const SocpBudget *budget) {
     int nvar = t->numvar, ncon = t->numcon;
     PRIMALrescodee rc;
 
@@ -190,6 +196,10 @@ static PRIMALrescodee quad_encode_task(PRIMALtask_t t, PRIMALtask_t *shadow_out)
         for (int e = 0; e < nvar * nvar && !nz; e++) if (Qi[e] != 0.0) nz = 1;
         if (!nz) continue;
         memcpy(Q, Qi, (size_t)nvar * (size_t)nvar * sizeof(double));
+        if (quad_budget_expired(budget)) {
+            free(R); free(eval); free(evec); free(Q);
+            return PRIMAL_RES_TRM_MAX_ITER;
+        }
         dmat_eig_jacobi(nvar, Q, eval, evec);
         int need = (i == ncon) ? obj_need
                                : ((t->bkc[i] == PRIMAL_BK_UP) ? 1 : -1);
@@ -260,6 +270,7 @@ static PRIMALrescodee quad_encode_task(PRIMALtask_t t, PRIMALtask_t *shadow_out)
     int row2 = ncon;      /* cursor over new equality rows */
     for (int i = 0; i <= ncon; i++) {
         if (R[i] <= 0) continue;
+        if (quad_budget_expired(budget)) { rc = PRIMAL_RES_TRM_MAX_ITER; goto sh_fail; }
         const double *Qi = (i == ncon) ? ensure_dense_qobj(t) : t->qcon[i];
         memcpy(Q, Qi, (size_t)nvar * (size_t)nvar * sizeof(double));
         dmat_eig_jacobi(nvar, Q, eval, evec);
@@ -335,6 +346,9 @@ static PRIMALrescodee quad_encode_task(PRIMALtask_t t, PRIMALtask_t *shadow_out)
             auxv2 += 1 + R2[i];
         }
         for (int i = 0; i < ncon; i++) {
+            if (quad_budget_expired(budget)) {
+                free(uof); free(R2); rc = PRIMAL_RES_TRM_MAX_ITER; goto sh_fail;
+            }
             /* re-put original row i with the u term added */
             int nu = uof[i];
             int nzmax = 1;
@@ -378,12 +392,11 @@ sh_fail:
 }
 
 /* solve t through the quadratic encoding; maps the shadow solution back */
-PRIMALrescodee optimize_quad(PRIMALtask_t t, int s) {
+PRIMALrescodee optimize_quad_budget(PRIMALtask_t t, int s, SocpBudget *budget) {
     PRIMALtask_t sh = NULL;
-    PRIMALrescodee rc = quad_encode_task(t, &sh);
+    PRIMALrescodee rc = quad_encode_task(t, &sh, budget);
     if (rc != PRIMAL_RES_OK) return rc;
-    PRIMALenv_t shenv = NULL;
-    (void)shenv;
+    PRIMALenv_t shenv = sh->env;
     /* copy progress callback + params */
     sh->progcb = t->progcb; sh->proghandle = t->proghandle;
     memcpy(sh->infoname, t->infoname, sizeof sh->infoname);
@@ -396,7 +409,11 @@ PRIMALrescodee optimize_quad(PRIMALtask_t t, int s) {
     sh->logcb = t->logcb; sh->loghandle = t->loghandle;
 
     PRIMALrescodee rcp = opt_prepare(sh);
-    if (rcp != PRIMAL_RES_OK) { PRIMAL_deletetask(&sh); return rcp; }
+    if (rcp != PRIMAL_RES_OK) {
+        PRIMAL_deletetask(&sh);
+        PRIMAL_deleteenv(&shenv);
+        return rcp;
+    }
     PRIMALrescodee rcs;
     int nexpp = 0;
     for (int k = 0; k < sh->numcones; k++)
@@ -413,9 +430,9 @@ PRIMALrescodee optimize_quad(PRIMALtask_t t, int s) {
          * twice, with two policies. */
         rcs = optimize_sdp_ipm(sh, s);
         if (rcs != PRIMAL_RES_OK && rcs != PRIMAL_RES_ERR_INFEASIBLE &&
-            rcs != PRIMAL_RES_ERR_UNBOUNDED) rcs = optimize_conic(sh, s);
+            rcs != PRIMAL_RES_ERR_UNBOUNDED) rcs = optimize_conic_budget(sh, s, budget);
     } else {
-        rcs = optimize_conic(sh, s);
+        rcs = optimize_conic_budget(sh, s, budget);
     }
     /* map solution back: x, and y of the ORIGINAL rows only (aux equalities
      * and cones are an internal encoding) */
@@ -477,8 +494,13 @@ PRIMALrescodee optimize_quad(PRIMALtask_t t, int s) {
         t->has_sol = 1;
         t->solsta = sh->solsta;
     }
-    { PRIMALenv_t e2 = NULL; PRIMAL_deletetask(&sh); (void)e2; }
+    PRIMAL_deletetask(&sh);
+    PRIMAL_deleteenv(&shenv);
     return rcs;
+}
+
+PRIMALrescodee optimize_quad(PRIMALtask_t t, int s) {
+    return optimize_quad_budget(t,s,NULL);
 }
 
 /* =====================================================================
