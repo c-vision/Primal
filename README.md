@@ -274,7 +274,7 @@ features and numerical methods in the [algorithm guide](algorithms/README.md).
 
 ## Benchmarks
 
-[Large QP benchmarks](#large-qp-benchmarks) · [Mittelmann QP corpus](#mittelmann-qp-corpus)
+[Large QP benchmarks](#large-qp-benchmarks) · [Mittelmann QP corpus](#mittelmann-qp-corpus) · [Mittelmann Large SOCP](#mittelmann-large-socp)
 
 Measured on Apple Silicon (arm64), macOS 27.2.1, with Apple clang 21.0.0 and
 C99 `-O2`, on **2026-11-19**. Times are in seconds. **Bold** marks the lowest
@@ -408,6 +408,27 @@ of the seven QPs. Primal now also verifies `CVXQP1_L` in all three
 repeats under the 60 s budget.
 [Pilot results](BENCHMARKS.md#pilota-qp-mittelmann) ·
 [Large QP benchmarks](#large-qp-benchmarks)
+
+### Mittelmann Large SOCP
+
+The **2026-12-16** pilot compares Primal with Clarabel 0.11.1 on the five
+instances with the most columns in the Mittelmann Large SOCP table.
+Both solvers use one thread and tolerances of `1e-8`. The independent
+check measures each result on the original CBF. Clarabel verifies
+**2 of 5** optima and Primal verifies **0 of 5** under the pilot limits.
+
+| Instance | CBF variables × rows | Primal status | Clarabel solve (s) | Clarabel status | Max Clarabel KKT error |
+|---|---:|---|---:|---|---:|
+| db-joint-soerensen | 1,478,669 × 1,978,142 | 90 s deadline | 46.220 | NumericalError | — |
+| chainsing-50000-1 | 649,976 × 499,982 | 90 s deadline | 1.605 | verified optimum | `3.85e-09` |
+| db-plate-yield-line | 330,508 × 502,278 | 90 s deadline | 7.419 | Solved, KKT outside tolerance | `1.39e-03` |
+| chainsing-50000-2 | 499,985 × 399,988 | 8 GiB limit | 4.123 | verified optimum | `8.38e-09` |
+| chainsing-50000-3 | 349,991 × 299,992 | 8 GiB limit | 2.698 | AlmostSolved, KKT outside tolerance | `7.21e-08` |
+
+Primal loads all five models in 0.12–1.21 s. The reported limits were
+reached during optimization. Clarabel setup times and peak memory for
+both solvers are in the [full results](BENCHMARKS.md#pilota-large-socp-mittelmann).
+[Reproduce the pilot](docs/mittelmann.md#large-socp)
 
 ### Public instance sets
 

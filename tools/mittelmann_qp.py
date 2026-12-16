@@ -135,11 +135,16 @@ def run_worker(solver, model, base, *, library, tol, limit, wall_limit,
         cmd.append("--fixed-mps")
     if preserve_coefficients:
         cmd.append("--preserve-coefficients")
+    extra_env = {"GMB_QP_CONIC": "1"} if primal_qp_conic else None
+    return run_supervised(cmd, base, wall_limit, memory_limit_mib, extra_env)
+
+
+def run_supervised(cmd, base, wall_limit, memory_limit_mib, extra_env=None):
     # Bench tuning and debugging flags can change native routing or tolerances.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GMB_")}
     env.update(THREAD_ENV)
-    if primal_qp_conic:
-        env["GMB_QP_CONIC"] = "1"
+    if extra_env:
+        env.update(extra_env)
     resident_bytes = resident_memory_reader() if memory_limit_mib is not None else None
     memory_limit = memory_limit_mib * 1024**2 if resident_bytes is not None else None
     start = time.perf_counter()

@@ -72,6 +72,76 @@ a rango ridotto. Le tolleranze del solver restano quelle dichiarate sul
 modello. Per riprodurre le verifiche vedere [Julia](julia/README.md),
 [YALMIP](integrations/yalmip/README.md) e [AMPL](integrations/ampl/README.md).
 
+## Pilota Large SOCP Mittelmann
+
+Misura del **2026-12-16** su Apple Silicon, macOS 27.2.1, con Primal
+0.1.8 compilato con Apple clang 21.0.0 `-O2` e Clarabel 0.11.1.
+Prima passata sulle cinque istanze con più colonne nella
+[tabella Mittelmann del 2026-10-26](https://plato.asu.edu/ftp/socp.html).
+Le dimensioni qui sotto sono quelle dei CBF originali. I due file
+`db-*` rappresentano parte dei coni direttamente nelle righe del
+modello, quindi le loro dimensioni differiscono dalla tabella ufficiale.
+
+Ogni solver gira in un processo isolato, con un thread, a `1e-8`, con
+60 s impostati nel solver, 90 s di parete e 8 GiB di RSS per processo.
+Per Primal il tempo di solve copre `PRIMAL_optimize`, incluso
+l'assemblaggio conico. Per Clarabel il setup include la conversione
+allo standard form e la costruzione del solver. I tempi di solve
+e di parete sono misure distinte. La parete comprende anche lettura,
+setup, verifiche e scrittura dei vettori, quando disponibili.
+
+`tools/mittelmann_socp.py` usa gli stessi CBF per i due solver.
+Prima del solve confronta il modello caricato da Primal con una
+lettura indipendente. Dopo il solve verifica sul CBF la fattibilità
+primale e duale, la stazionarietà, la complementarità, il gap e
+l'obiettivo riportato. Un ottimo richiede tutti gli errori scalati
+entro `1e-8`. Una vittoria di tempo richiede tre prove alternate con
+ottimi verificati e obiettivi equivalenti per entrambi i solver.
+[Comando e criteri di verifica](docs/mittelmann.md#large-socp)
+
+### Esiti
+
+Una prova seriale per solver e istanza. Clarabel verifica due ottimi su
+cinque. Primal completa il caricamento e il confronto del modello su
+tutti e cinque, poi raggiunge un limite durante `PRIMAL_optimize`.
+In questa passata nessuna istanza ha un ottimo verificato in entrambi.
+
+| Istanza | Variabili × righe CBF | Coefficienti di A | Coni SOC | Esito Primal | Setup Clarabel (s) | Solve Clarabel (s) | Esito Clarabel | KKT max Clarabel |
+|---|---:|---:|---:|---|---:|---:|---|---:|
+| db-joint-soerensen | 1,478,669 × 1,978,142 | 5,598,876 | 145,680 | limite 90 s | 2.400 | 46.220 | NumericalError | — |
+| chainsing-50000-1 | 649,976 × 499,982 | 899,966 | 149,994 | limite 90 s | 0.588 | 1.605 | ottimo verificato | `3.85e-09` |
+| db-plate-yield-line | 330,508 × 502,278 | 1,325,048 | 73,446 | limite 90 s | 0.525 | 7.419 | Solved, KKT fuori tolleranza | `1.39e-03` |
+| chainsing-50000-2 | 499,985 × 399,988 | 749,975 | 99,997 | limite 8 GiB | 0.521 | 4.123 | ottimo verificato | `8.38e-09` |
+| chainsing-50000-3 | 349,991 × 299,992 | 599,981 | 49,999 | limite 8 GiB | 0.315 | 2.698 | AlmostSolved, KKT fuori tolleranza | `7.21e-08` |
+
+L'errore dominante di `db-plate-yield-line` è la complementarità
+scalata. Gli obiettivi verificati di Clarabel per `chainsing-50000-1`
+e `chainsing-50000-2` sono rispettivamente `1513.4129940621574` e `1513.4129214924367`.
+Le altre 13 istanze del corpus sono fuori da questa prima passata.
+
+| Istanza | Lettura Primal (s) | Controllo modello Primal (s) | Parete Primal (s) | Parete Clarabel (s) | RSS Primal (GiB) | RSS Clarabel (GiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| db-joint-soerensen | 1.213 | 1.601 | 90.062 | 49.461 | 2.17 | 3.58 |
+| chainsing-50000-1 | 0.227 | 1.000 | 90.013 | 2.546 | 0.57 | 1.02 |
+| db-plate-yield-line | 0.257 | 0.540 | 90.023 | 8.301 | 1.07 | 0.90 |
+| chainsing-50000-2 | 0.163 | 0.607 | 55.479 | 4.939 | 8.01 | 0.81 |
+| chainsing-50000-3 | 0.117 | 0.318 | 46.280 | 3.281 | 8.01 | 0.61 |
+
+Il controllo del budget RSS è a campionamento. Il picco registrato
+può superare di poco il limite prima che il supervisore fermi il processo.
+
+### Caricamento e assemblaggio
+
+Il caricatore CBF al commit `d8e6ae5` raggiungeva il limite di 90 s
+durante la lettura di `db-joint-soerensen`, `chainsing-50000-1` e
+`db-plate-yield-line`. La build misurata costruisce la matrice dai
+coefficienti presenti e visita i gruppi conici in ordine. Anche
+l'assemblaggio di `E` e `G` visita i soli coefficienti memorizzati.
+Su `db-joint-soerensen` la lettura è scesa a 1,21 s. Una sonda con
+traccia ha raggiunto la prima iterazione del punto interno sullo
+stesso modello.
+[Assemblaggio e limiti del percorso SOCP](algorithms/socp.md#costs-and-numerical-limits)
+
 ## Pilota QP Mittelmann
 
 Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con

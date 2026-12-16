@@ -1,4 +1,56 @@
-# Mittelmann QP pilot
+# Mittelmann benchmarks
+
+## Large SOCP
+
+The [Large SOCP table](https://plato.asu.edu/ftp/socp.html) lists 18
+continuous second-order cone programs. The
+[pilot manifest](../tools/mittelmann_socp_manifest.json) pins the original
+CBLIB archives for the five cases with the most columns in that table.
+The local results use the original CBF dimensions, which can differ from
+the table after a solver adds variables to represent affine cone rows.
+See the [CBLIB archive](https://cblib.zib.de/download/all/) for the data.
+
+From the repository root, install the benchmark dependencies and build
+the shared library. Use `libprimal.so` on Linux.
+
+```sh
+python -m pip install numpy scipy highspy 'clarabel==0.11.1'
+make OUT=out/mittelmann/socp-build CFLAGS='-std=c99 -O2 -Wall -Wextra -Werror -pedantic' shared
+python tools/mittelmann_socp.py --download \
+  --library out/mittelmann/socp-build/libprimal.dylib \
+  --build 'Apple clang -std=c99 -O2 -Wall -Wextra -Werror -pedantic' \
+  --tol 1e-8 --limit 60 --wall-limit 90 --memory-limit-mib 8192 \
+  --out out/mittelmann/large-socp/pilot
+```
+
+Use `--cases db-joint-soerensen` to reproduce the first case or `--runs 3`
+to alternate the solver order across three serial repeats. The solver
+limit is 60 s, with an external 90 s limit and an 8 GiB RSS budget per
+worker. The logs identify the phase interrupted by a resource limit.
+The runner times native CBF reading, model checks and the solve calls
+separately. Clarabel setup includes assembling its conic form and
+constructing the solver. Primal assembly inside `PRIMAL_optimize` is
+included in its solve call. JSON records, logs and available solution
+vectors stay under the selected output directory.
+
+The worker independently reads the original CBF model
+$x\in K_v,\ Ax+b\in K_c$. It checks Primal's loaded coefficients, bounds,
+objective and cone membership lists. For Clarabel it maps a rotated
+cone to an ordinary second-order cone with the orthogonal rotation
+$(u,v,w)\mapsto((u+v)/\sqrt{2},(u-v)/\sqrt{2},w)$ and applies the
+transpose rotation to recover the original dual variables.
+
+For a minimization objective $c^Tx$, the original dual variables are
+$y\in K_c^*$ and $z\in K_v^*$. The worker checks stationarity
+$A^Ty+z=c$, the primal and dual cone conditions, complementarity and
+the objective gap between $c^Tx$ and $-b^Ty$. It handles a maximization
+by changing the sign of $c$ for the KKT check and restores the original
+sense and offset for the objective reported in the table. Each scaled
+error must pass at `1e-8`. A timing win requires verified optima with
+matching objectives and the same winner across three alternating runs.
+[Large SOCP results](../BENCHMARKS.md#pilota-large-socp-mittelmann)
+
+## QP pilot
 
 The pilot uses the archived QPS files of the Maros–Mészáros convex QP set.
 The [manifest](../tools/mittelmann_qp_manifest.json) records the source URLs,

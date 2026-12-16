@@ -21,15 +21,6 @@
 #include "primal_priv.h"
 #include "conic_matrix.h"
 
-/* Sum of the stored A entries in row i, column j (duplicates included). */
-static double conic_aij(PRIMALtask_t t, int i, int j) {
-    const Col *cc = &t->cols[j];
-    double s = 0.0;
-    for (int q = 0; q < cc->nz; q++)
-        if (cc->sub[q] == i) s += cc->val[q];
-    return s;
-}
-
 /* kinds of R_+ rows / equalities (for dual mapping) */
 enum { CR_ROWLO = 0, CR_ROWUP = 1, CR_VARLO = 2, CR_VARUP = 3,
        CR_VARNEG = 4, CR_CUT = 5, CR_UNUSED = 6, CR_PSDCUT = 7,
@@ -37,6 +28,35 @@ enum { CR_ROWLO = 0, CR_ROWUP = 1, CR_VARLO = 2, CR_VARUP = 3,
         * T = (u+v)/sqrt2, R = (u-v)/sqrt2 */
        CR_RQUAD_T = 8, CR_RQUAD_R = 9,
        EQ_FXROW = 0, EQ_FXVAR = 1, EQ_LINK = 7 };
+
+/* Map each task row to its equality and/or inequality destination,
+ * then scatter the stored coefficients, including repeated coordinates. */
+static int conic_scalar_rows(PRIMALtask_t t, ConicMatrix *E, ConicMatrix *G,
+                            int neq, const int *eqIdx,
+                            int nineq, const int *rowKind, const int *rowIdx) {
+    if (t->numcon == 0) return 1;
+    typedef struct { int eq, lower, upper; } RowMap;
+    RowMap *map = malloc((size_t)t->numcon * sizeof(*map));
+    if (!map) return 0;
+    for (int i = 0; i < t->numcon; i++) map[i] = (RowMap){-1, -1, -1};
+    for (int i = 0; i < neq; i++) map[eqIdx[i]].eq = i;
+    for (int i = 0; i < nineq; i++) {
+        if (rowKind[i] == CR_ROWLO) map[rowIdx[i]].lower = i;
+        if (rowKind[i] == CR_ROWUP) map[rowIdx[i]].upper = i;
+    }
+    for (int j = 0; j < t->numvar; j++) {
+        const Col *col = &t->cols[j];
+        for (int k = 0; k < col->nz; k++) {
+            RowMap row = map[col->sub[k]];
+            double value = col->val[k];
+            if (row.eq >= 0) conic_matrix_add(E, row.eq, j, value);
+            if (row.lower >= 0) conic_matrix_add(G, row.lower, j, value);
+            if (row.upper >= 0) conic_matrix_add(G, row.upper, j, -value);
+        }
+    }
+    free(map);
+    return !E->failed && !G->failed;
+}
 
 /* Exact substitution of fixed scalar variables. Removing their opposite
  * R+ rows restores a strict interior; retaining them makes the IPM approach
@@ -618,7 +638,6 @@ static PRIMALrescodee optimize_conic_impl(PRIMALtask_t t, int s, SocpBudget *bud
     /* ---------- linear rows (bar A terms appended to each row) ---------- */
     for (int i = 0; i < ncon; i++) {
         if (t->bkc[i] == PRIMAL_BK_FX) {
-            for (int j = 0; j < nvar; j++) conic_matrix_set(E,e,j,conic_aij(t, i, j));
             for (int k = 0; k < t->nbarA; k++) {
                 if (t->barA_con[k] != i) continue;
                 int b = t->barA_bar[k], m = t->barA_sym[k], dd = t->barDim[b];
@@ -631,7 +650,6 @@ static PRIMALrescodee optimize_conic_impl(PRIMALtask_t t, int s, SocpBudget *bud
             continue;
         }
         if (t->bkc[i] == PRIMAL_BK_LO || t->bkc[i] == PRIMAL_BK_RA) {
-            for (int j = 0; j < nvar; j++) conic_matrix_set(G,r,j,conic_aij(t, i, j));
             for (int k = 0; k < t->nbarA; k++) {
                 if (t->barA_con[k] != i) continue;
                 int b = t->barA_bar[k], m = t->barA_sym[k], dd = t->barDim[b];
@@ -643,7 +661,6 @@ static PRIMALrescodee optimize_conic_impl(PRIMALtask_t t, int s, SocpBudget *bud
             rowKind[r] = CR_ROWLO; rowIdx[r] = i; r++;
         }
         if (t->bkc[i] == PRIMAL_BK_UP || t->bkc[i] == PRIMAL_BK_RA) {
-            for (int j = 0; j < nvar; j++) conic_matrix_set(G,r,j,-conic_aij(t, i, j));
             for (int k = 0; k < t->nbarA; k++) {
                 if (t->barA_con[k] != i) continue;
                 int b = t->barA_bar[k], m = t->barA_sym[k], dd = t->barDim[b];
@@ -654,6 +671,16 @@ static PRIMALrescodee optimize_conic_impl(PRIMALtask_t t, int s, SocpBudget *bud
             h[r] = t->buc[i];
             rowKind[r] = CR_ROWUP; rowIdx[r] = i; r++;
         }
+    }
+    if (!conic_scalar_rows(t, E, G, e, eqIdx, r, rowKind, rowIdx)) {
+        if (symPq) {
+            for (int m = 0; m < t->nsym; m++) free(symPq[m]);
+            free(symPq);
+        }
+        conic_matrix_free(E); free(d); conic_matrix_free(G); free(h); free(c); free(cones); free(cmem);
+        free(rowKind); free(rowIdx); free(eqKind); free(eqIdx); free(eqAux);
+        free(barOff); free(barPq);
+        return PRIMAL_RES_ERR_ALLOC;
     }
     /* ---------- user cones ---------- */
     int ncones_solver = 0;

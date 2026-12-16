@@ -39,6 +39,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <math.h>
+#include <limits.h>
 #include "cbf.h"
 
 #define CBF_MAXL     8192
@@ -539,6 +540,111 @@ static void rl_add(RowList *r, int j, double v) {
     r->sub[r->nz] = j; r->val[r->nz] = v; r->nz++;
 }
 
+/* Install the scalar matrix in column order. Bucket coordinates by row
+ * first so each column sees increasing row indices and repeated entries
+ * sum in input order, as in the row-wise reader. */
+static PRIMALrescodee cbf_scalar_matrix(PRIMALtask_t t, int m, int nv,
+                                      const T2 *ac, int nac) {
+    if (nac == 0) return PRIMAL_RES_OK;
+    PRIMALrescodee rc = PRIMAL_RES_ERR_ALLOC;
+    int *row_end = (int *)calloc((size_t)m + 1, sizeof(int));
+    int *col_end = (int *)calloc((size_t)nv + 1, sizeof(int));
+    int *order = (int *)malloc((size_t)nac * sizeof(int));
+    int *rows = (int *)malloc((size_t)nac * sizeof(int));
+    double *vals = (double *)malloc((size_t)nac * sizeof(double));
+    if (!row_end || !col_end || !order || !rows || !vals) goto cleanup;
+
+    for (int k = 0; k < nac; k++) {
+        int i = ac[k].i, j = ac[k].j;
+        if (i < 0 || i >= m || j < 0 || j >= nv) {
+            rc = PRIMAL_RES_ERR_ARG;
+            goto cleanup;
+        }
+        row_end[i+1]++;
+        col_end[j+1]++;
+    }
+    for (int i = 0; i < m; i++) row_end[i+1] += row_end[i];
+    for (int j = 0; j < nv; j++) col_end[j+1] += col_end[j];
+    for (int k = nac; k > 0; k--) order[--row_end[ac[k-1].i+1]] = k-1;
+
+    /* Start offsets stay fixed while the column cursors absorb duplicates. */
+    int *col_next = (int *)malloc((size_t)nv * sizeof(int));
+    if (!col_next) goto cleanup;
+    memcpy(col_next, col_end, (size_t)nv * sizeof(int));
+    for (int k = 0; k < nac; k++) {
+        const T2 *entry = &ac[order[k]];
+        int j = entry->j, next = col_next[j];
+        if (next > col_end[j] && rows[next-1] == entry->i) {
+            vals[next-1] += entry->v;
+        } else {
+            rows[next] = entry->i;
+            vals[next] = entry->v;
+            col_next[j]++;
+        }
+    }
+    rc = PRIMAL_RES_OK;
+    for (int j = 0; j < nv; j++) {
+        int start = col_end[j], count = col_next[j] - start;
+        if (count > 0) {
+            rc = PRIMAL_putacol(t, j, count, rows + start, vals + start);
+            if (rc != PRIMAL_RES_OK) break;
+        }
+    }
+    free(col_next);
+
+cleanup:
+    free(row_end); free(col_end); free(order); free(rows); free(vals);
+    return rc;
+}
+
+/* Install the row bounds and nonlinear CON links in group order. */
+static PRIMALrescodee cbf_scalar_domains(PRIMALtask_t t, int m, const CbGroup *groups,
+                                       int ngroup, const PowEnt *pows, int npows,
+                                       const T2 *bc, int nbc, int aux) {
+    double *rhs = (double *)calloc((size_t)(m > 0 ? m : 1), sizeof(double));
+    if (!rhs) return PRIMAL_RES_ERR_ALLOC;
+    PRIMALrescodee rc = PRIMAL_RES_OK;
+    for (int k = 0; k < nbc; k++) {
+        if (bc[k].i < 0 || bc[k].i >= m) {
+            rc = PRIMAL_RES_ERR_ARG;
+            goto cleanup;
+        }
+        rhs[bc[k].i] += bc[k].v;
+    }
+    for (int g = 0; g < ngroup; g++) {
+        const CbGroup *group = &groups[g];
+        int ct;
+        double par;
+        cone_dom(group->name, group->size, pows, npows, &ct, &par);
+        PRIMALboundkeye bk;
+        double bl, bu;
+        bounds_for_dom(ct, &bk, &bl, &bu);
+        if (ct < 100) {
+            rc = PRIMAL_appendconeseq(t, (PRIMALconetypee)ct, par, group->size, aux);
+            if (rc != PRIMAL_RES_OK) break;
+            bk = PRIMAL_BK_FX;
+        }
+        for (int q = 0; q < group->size; q++) {
+            int i = group->start + q;
+            if (ct < 100) {
+                /* The cone member equals the original affine row. */
+                const double minus_one = -1.0;
+                rc = PRIMAL_putvarbound(t, aux, PRIMAL_BK_FR, -CBF_INF, CBF_INF);
+                if (rc != PRIMAL_RES_OK) goto cleanup;
+                rc = PRIMAL_putacol(t, aux++, 1, &i, &minus_one);
+                if (rc != PRIMAL_RES_OK) goto cleanup;
+            }
+            double lower = bk == PRIMAL_BK_LO || bk == PRIMAL_BK_FX ? -rhs[i] : bl;
+            double upper = bk == PRIMAL_BK_UP || bk == PRIMAL_BK_FX ? -rhs[i] : bu;
+            rc = PRIMAL_putconbound(t, i, bk, lower, upper);
+            if (rc != PRIMAL_RES_OK) goto cleanup;
+        }
+    }
+cleanup:
+    free(rhs);
+    return rc;
+}
+
 /* Assemble the parsed CBF model into the task: bar variables (PSDVAR plus one
  * per PSDCON), linear variables with their cone bounds, auxiliary variables
  * for nonlinear CON groups, the scalar rows, the PSD matrix data and the
@@ -576,77 +682,30 @@ static PRIMALrescodee build_task(PRIMALtask_t t, int sense_max,
     for (int k = 0; k < nint; k++)
         PRIMAL_putvartype(t, ints[k], PRIMAL_VAR_TYPE_INT);
 
-    /* --- CON: scalar rows --- */
-    PRIMAL_appendcons(t, m);
-
-    /* --- auxiliaries for nonlinear CON cones --- */
-    int naux = 0;
+    /* Validate the CON groups and count the auxiliary columns. */
+    int naux = 0, nrows = 0;
     for (int g = 0; g < ncgrp; g++) {
-        int ct; double pr;
-        if (!cone_dom(cgrp[g].name, cgrp[g].size, pows, npows, &ct, &pr))
+        int ct;
+        double pr;
+        if (cgrp[g].size < 0 || cgrp[g].size > m - nrows ||
+            !cone_dom(cgrp[g].name, cgrp[g].size, pows, npows, &ct, &pr))
             return PRIMAL_RES_ERR_ARG;
+        nrows += cgrp[g].size;
         if (ct < 100) naux += cgrp[g].size;
     }
-    if (naux > 0 && PRIMAL_appendvars(t, naux) != PRIMAL_RES_OK)
-        return PRIMAL_RES_ERR_ALLOC;
-    int aux0 = 0; PRIMAL_getnumvar(t, &aux0); aux0 -= naux;
-
-    /* --- scalar rows: coefficients + bounds --- */
-    for (int i = 0; i < m; i++) {
-        int gidx = -1;
-        for (int g = 0; g < ncgrp; g++)
-            if (i >= cgrp[g].start && i < cgrp[g].start + cgrp[g].size)
-                { gidx = g; break; }
-        if (gidx < 0) return PRIMAL_RES_ERR_ARG;
-        int ct; double pr;
-        if (!cone_dom(cgrp[gidx].name, cgrp[gidx].size, pows, npows, &ct, &pr))
-            return PRIMAL_RES_ERR_ARG;
-        /* b_i */
-        double b = 0.0;
-        for (int k = 0; k < nbc; k++) if (bc[k].i == i) b += bc[k].v;
-        /* coefficients */
-        RowList rl; memset(&rl, 0, sizeof(rl));
-        for (int k = 0; k < nac; k++)
-            if (ac[k].i == i) rl_add(&rl, ac[k].j, ac[k].v);
-        if (ct < 100) {
-            /* auxiliary: expr - v = -b */
-            int off = 0;
-            for (int g2 = 0; g2 < gidx; g2++) {
-                int ct2; double pr2;
-                cone_dom(cgrp[g2].name, cgrp[g2].size, pows, npows, &ct2, &pr2);
-                if (ct2 < 100) off += cgrp[g2].size;
-            }
-            int vi = aux0 + off + (i - cgrp[gidx].start);
-            rl_add(&rl, vi, -1.0);
-            PRIMAL_putvarbound(t, vi, PRIMAL_BK_FR, -CBF_INF, CBF_INF);
-            PRIMAL_putarow(t, i, rl.nz, rl.sub, rl.val);
-            PRIMAL_putconbound(t, i, PRIMAL_BK_FX, -b, -b);
-        } else {
-            PRIMAL_putarow(t, i, rl.nz, rl.sub, rl.val);
-            PRIMALboundkeye bk; double bl, bu;
-            bounds_for_dom(ct, &bk, &bl, &bu);
-            if (bk == PRIMAL_BK_FX)      PRIMAL_putconbound(t, i, PRIMAL_BK_FX, -b, -b);
-            else if (bk == PRIMAL_BK_LO) PRIMAL_putconbound(t, i, PRIMAL_BK_LO, -b, CBF_INF);
-            else if (bk == PRIMAL_BK_UP) PRIMAL_putconbound(t, i, PRIMAL_BK_UP, -CBF_INF, -b);
-            else PRIMAL_putconbound(t, i, PRIMAL_BK_FR, -CBF_INF, CBF_INF);
-        }
-        free(rl.sub); free(rl.val);
+    if (nrows != m || naux > INT_MAX - nv) return PRIMAL_RES_ERR_ARG;
+    PRIMALrescodee scalar_rc = PRIMAL_appendcons(t, m);
+    if (scalar_rc != PRIMAL_RES_OK) return scalar_rc;
+    if (naux > 0) {
+        scalar_rc = PRIMAL_appendvars(t, naux);
+        if (scalar_rc != PRIMAL_RES_OK) return scalar_rc;
     }
-    /* --- cones on the nonlinear constraints (on the v_i) --- */
-    for (int g = 0; g < ncgrp; g++) {
-        int ct; double pr;
-        if (!cone_dom(cgrp[g].name, cgrp[g].size, pows, npows, &ct, &pr))
-            return PRIMAL_RES_ERR_ARG;
-        if (ct >= 100) continue;
-        int off = 0;
-        for (int g2 = 0; g2 < g; g2++) {
-            int ct2; double pr2;
-            cone_dom(cgrp[g2].name, cgrp[g2].size, pows, npows, &ct2, &pr2);
-            if (ct2 < 100) off += cgrp[g2].size;
-        }
-        if (PRIMAL_appendconeseq(t, (PRIMALconetypee)ct, pr, cgrp[g].size, aux0 + off)
-            != PRIMAL_RES_OK) return PRIMAL_RES_ERR_ARG;
-    }
+    int aux0 = 0;
+    PRIMAL_getnumvar(t, &aux0);
+    scalar_rc = cbf_scalar_matrix(t, m, nv, ac, nac);
+    if (scalar_rc != PRIMAL_RES_OK) return scalar_rc;
+    scalar_rc = cbf_scalar_domains(t, m, cgrp, ncgrp, pows, npows, bc, nbc, aux0 - naux);
+    if (scalar_rc != PRIMAL_RES_OK) return scalar_rc;
 
     /* --- PSDCON: sum_j H_j x_j + D in S^mc_+ ---
      * One bar variable S per PSDCON and one row per position (p >= q) of the

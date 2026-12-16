@@ -240,6 +240,13 @@ models. The opt-in [symmetric KKT](socp_symmetric_kkt.md)
 (`GMB_SOCP_LDL`, experimental) is a third operator for the sparse route. Mixed models with
 PSD or exponential blocks use the [unified conic route](semidefinite_programming.md).
 
+The task stores the linear coefficients by column. For each original row,
+`conic_scalar_rows` records its destination in $E$ for an equality and in
+$G$ for each finite inequality bound. An upper bound contributes the
+negative of the original row. The routine visits each stored coefficient
+once and accumulates it in these destinations. For scalar rows it skips
+positions absent from the input columns.
+
 **Tests.** `T72`/`T73` check the NT direction against the dense path; `T283` the NT
 setup on dimensions 1, 3, 8 and 32; `T286` and `T287` the boundary recovery and the exact
 ratio-test crossings; `T289` the second-order corrector against an independent
@@ -267,6 +274,12 @@ $O(\sum_kk_k^3)$ for the per-block NT data. Near the cone boundary one Jordan ei
 to zero, so $s^{-1}$ and $P(w)^{-1}$ amplify rounding; the guards above exist for this. A rejected
 direction or an iteration cap alone gives **no certificate**; infeasibility is reported only with
 a vector that measures ([certificates](certificates.md)).
+
+The production NT direction also forms $Z=H^{-1}E^\top$ as a dense
+$n$-by-$p$ array and assembles the equality Schur complement from it.
+With hundreds of thousands of equalities, this step can dominate time
+and memory even when the input and $H$ are sparse.
+[Large SOCP measurements](../BENCHMARKS.md#pilota-large-socp-mittelmann)
 
 ## Exercise
 

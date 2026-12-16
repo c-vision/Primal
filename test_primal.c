@@ -20012,8 +20012,8 @@ static void test_t278(void) {
  *     optimum -(sum |v_i|)^2 = -12.25;
  *  b) PSDCON in the lower triangle, no CON section: min x s.t.
  *     [[x,1],[1,x]] >= 0, optimum 1 (the constraint is H x + D >= 0, not <= 0);
- *  c) a 4-member Q cone on CON rows: min t s.t. (t,x1,x2,x3) in Q,
- *     x1+x2+x3 = 3, optimum sqrt(3);
+ *  c) a 4-member Q cone on CON rows with unsorted and repeated coordinates:
+ *     min t s.t. (t,x1,x2,x3) in Q, x1+x2+x3 = 3, optimum sqrt(3);
  *  e) a PSDCON position with no data is held at 0, not left free: max x s.t.
  *     [[1,x,x],[x,1,0],[x,0,1]] >= 0 with nothing given at (2,1): 1/sqrt(2)
  *     (with that entry free the bound would be 1);
@@ -20048,8 +20048,8 @@ static void test_t277(void) {
         1.0, 1e-6, "T277b lower-triangle PSDCON without CON");
     cbf_solve_obj("/tmp/mc_t277c.cbf",
         "VER\n3\n\nOBJSENSE\nMIN\n\nVAR\n4 1\nF 4\n\nCON\n5 2\nQ 4\nL= 1\n\n"
-        "OBJACOORD\n1\n0 1\n\nACOORD\n7\n0 0 1\n1 1 1\n2 2 1\n3 3 1\n4 1 1\n4 2 1\n4 3 1\n\n"
-        "BCOORD\n1\n4 -3\n",
+        "OBJACOORD\n1\n0 1\n\nACOORD\n9\n4 3 2\n2 2 1\n0 0 0.25\n4 1 1\n3 3 1\n"
+        "4 3 -1\n1 1 1\n4 2 1\n0 0 0.75\n\nBCOORD\n2\n4 -1\n4 -2\n",
         sqrt(3.0), 1e-6, "T277c Q cone of 4 members");
     cbf_solve_obj("/tmp/mc_t277e.cbf",
         "VER\n3\n\nOBJSENSE\nMAX\n\nVAR\n1 1\nF 1\n\nPSDCON\n1\n3\n\n"

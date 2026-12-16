@@ -1,0 +1,51 @@
+{
+  "source": "https://plato.asu.edu/ftp/socp.html",
+  "edition": "2026-10-26",
+  "instances": [
+    {
+      "name": "db-joint-soerensen",
+      "archive": "db-joint-soerensen.cbf.gz",
+      "url": "https://cblib.zib.de/download/all/db-joint-soerensen.cbf.gz",
+      "sha256": "e226d2a743425e4a54d4846765c9c107277b84dda1e3008be667dc525a8e2446",
+      "published_columns": 1915709,
+      "published_rows": 1978142,
+      "published_nonzeros": 6035916
+    },
+    {
+      "name": "chainsing-50000-1",
+      "archive": "chainsing-50000-1.cbf.gz",
+      "url": "https://cblib.zib.de/download/all/chainsing-50000-1.cbf.gz",
+      "sha256": "3f9d28be8ba13c53181f0620a2e20b1730b6ca713305990a982564ce275f0fa9",
+      "published_columns": 649976,
+      "published_rows": 499982,
+      "published_nonzeros": 899966
+    },
+    {
+      "name": "db-plate-yield-line",
+      "archive": "db-plate-yield-line.cbf.gz",
+      "url": "https://cblib.zib.de/download/all/db-plate-yield-line.cbf.gz",
+      "sha256": "12ed886514a1b38e0e6f49030330ee657a30f774eaa5658098e32f21ced44d27",
+      "published_columns": 550846,
+      "published_rows": 502278,
+      "published_nonzeros": 1545386
+    },
+    {
+      "name": "chainsing-50000-2",
+      "archive": "chainsing-50000-2.cbf.gz",
+      "url": "https://cblib.zib.de/download/all/chainsing-50000-2.cbf.gz",
+      "sha256": "1412bb97d9b7edaf58999aad53a2bd995722eee70dca2a300f36e067004cdac1",
+      "published_columns": 499985,
+      "published_rows": 399988,
+      "published_nonzeros": 749975
+    },
+    {
+      "name": "chainsing-50000-3",
+      "archive": "chainsing-50000-3.cbf.gz",
+      "url": "https://cblib.zib.de/download/all/chainsing-50000-3.cbf.gz",
+      "sha256": "706edee4c87a57bac2f51f2c9905a0f6b474f6b369d7a1928461cf845235b7ac",
+      "published_columns": 349991,
+      "published_rows": 299992,
+      "published_nonzeros": 599981
+    }
+  ]
+}
