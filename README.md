@@ -441,9 +441,9 @@ A subsequent prototype used a rank-two expansion for the wide cones,
 Krylov refinement of the Newton directions to `1e-11`, a floor on the
 step-size parameter and a small floor on the margin of the three-coordinate
 cones. On `chainsing-50000-3` it reaches a verified optimum at `1e-8`
-on the original CBF in 30.5 s and 0.69 GiB (relative gap `8.56e-9`);
+on the original CBF in 12.3 s and 0.63 GiB (relative gap `9.60e-9`);
 Clarabel 0.11.1 ends that instance at `AlmostSolved` with a KKT error of
-`7.21e-8`. `chainsing-50000-2` stops near a gap of `2e-7` and remains
+`7.21e-8`. `chainsing-50000-2` reaches a gap of `4e-8` at the 60 s limit and remains
 open. The prototype is a local experiment and is not part of the repository.
 [Newton refinement results](BENCHMARKS.md#raffinamento-di-newton-su-chainsing) ·
 [Direction accuracy and margin floor](BENCHMARKS.md#precisione-della-direzione-e-pavimento-di-margine-su-chainsing)

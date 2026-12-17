@@ -225,7 +225,7 @@ una prova locale.
 Terza verifica del **2026-12-16**, stessi CBF, soglia `1e-8`, un
 thread, 60 s e 8 GiB, con il worker che ricalcola i residui sul
 modello originale. Rispetto alla seconda verifica il prototipo di
-rango due cambia quattro cose, tutte nel ramo QD largo:
+rango due cambia otto cose, tutte nel ramo QD largo:
 
 - le direzioni di Newton si raffinano fino a `1e-11` (quattro
   cicli di GMRES) invece di fermarsi a `1e-8`; il rifiuto a `1e-8`
@@ -238,6 +238,15 @@ rango due cambia quattro cose, tutte nel ramo QD largo:
   dal residuo primale che la variabile `s` porta con sé);
 - il pavimento resta attivo solo finché il residuo duale è sotto
   `1e-9`.
+- `sigma` non supera `0.5`: con un passo affine di `0.014` la formula di Mehrotra
+  dà `sigma = 0.96`, cioè centratura quasi pura e nessun progresso;
+- il passo non può far scendere la complementarità media sotto il `20%` del
+  valore attuale;
+- sul cono largo il margine primale relativo non scende sotto `1e-11` e quello
+  duale sotto `1e-13` (prima, il recupero di bordo alzava la testa di `s` e
+  `lambda` di `1e-9`, cioè di circa `4.6e-4` sul duale);
+- un solve del correttore rifiutato si ripete senza termine del secondo ordine e,
+  in mancanza, si usa la direzione del predittore.
 
 La diagnosi misurata sul caso `-2` è questa. Con direzioni a `1e-8`
 e passo finale di sola centratura il passo primale si riduce a
@@ -250,15 +259,15 @@ relativi, quindi non aiuta.
 
 | Istanza | Esito | Solve (s) | Obiettivo | Gap | Residuo primale | Residuo duale | Picco RSS (GiB) |
 |---|---|---:|---:|---:|---:|---:|---:|
-| chainsing-50000-3 | ottimo verificato | 30.524 | `1513.4130027` | `8.56e-9` | `5.49e-9` | `2.60e-13` | 0.69 |
-| chainsing-50000-2 | rifiuto della direzione | 57.2 | — | `1.8e-7`–`2.6e-7` | — | — | 0.90 |
+| chainsing-50000-3 | ottimo verificato | 12.330 | `1513.4129971` | `9.60e-9` | `1.15e-9` | `3.3e-19` | 0.63 |
+| chainsing-50000-2 | scadenza dei 60 s | 60.0 | — | `4.3e-8` | — | — | 0.83 |
 
 Per `-3` il verificatore indipendente misura una complementarità di
-`6.25e-9` e un errore di obiettivo nullo. Su questo caso Clarabel 0.11.1
+`6.75e-9` e un errore di obiettivo nullo. Su questo caso Clarabel 0.11.1
 chiude con `AlmostSolved` e un errore KKT di `7.21e-8`. Il caso `-2`
-non converge entro 60 s con questi parametri: il gap si ferma tra
-`1.8e-7` e `2.6e-7` e il raffinamento fallisce a una direzione. Il
-prototipo resta una prova locale e non è nel repository: il criterio
+non converge entro 60 s con questi parametri: il gap scende a `4.3e-8`
+all'iterazione 384 e oscilla tra `4e-8` e `5e-8`; il passo primale resta
+limitato dai coni da tre coordinate. Il prototipo resta una prova locale e non è nel repository: il criterio
 per portarlo nel percorso predefinito richiede entrambe le istanze.
 
 ## Pilota QP Mittelmann
