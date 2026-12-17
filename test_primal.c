@@ -20720,6 +20720,12 @@ static void test_t287(void) {
     double outside[2] = {0.5, 1.0};
     check(socp_step_len(outside, inward, 1, 2) == 0.0,
           "linear SOC test refuses an already exterior point");
+    double edge[2] = {1.0, nextafter(1.0, 0.0)};
+    double fast[2] = {0.0, 1e8};
+    double crossing = (edge[0] - edge[1]) / fast[1];
+    double step = socp_step_len(edge, fast, 1, 2);
+    check(step > 0.0 && fabs(step / crossing - 1.0) < 1e-14,
+          "near-boundary step remains positive through quadratic cancellation");
 }
 
 /* T288: HSD redundant equalities preserve the original primal/dual model.

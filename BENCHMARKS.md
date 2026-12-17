@@ -184,6 +184,83 @@ il layout compatto del blocco diagonale dell'ortante nel KKT
 simmetrico sperimentale e alloca il workspace denso per le
 uguaglianze solo quando usa le equazioni normali.
 
+### Raffinamento di Newton su chainsing
+
+Seconda verifica del **2026-12-16**, sui CBF originali. Una prova
+per variante, con un thread, soglia `1e-8`, 60 s di parete e
+8 GiB di RSS. Il prototipo mantiene il cono Lorentz di grande
+dimensione e rappresenta la sua metrica NT come una diagonale
+più due termini di rango uno. Due incognite interne aggiunte
+al KKT permettono la fattorizzazione LDL sparsa. Il caso `-3`
+ha un sistema aumentato di dimensione 899.977 con 2.199.938
+nonzeri triangolari. Il caso `-2` ha dimensione 1.249.963 e
+2.949.908 nonzeri.
+
+Il raffinamento Krylov riusa la LDL regolarizzata come
+precondizionatore. Vengono controllate le equazioni Newton senza
+perturbazione. Con il passo comune e regolarizzazione di `1e-12`,
+il raffinamento porta alcune direzioni sotto `1e-8`. Sul caso
+`-3`, per esempio, riduce il residuo relativo da `1.17e-7` a
+`5.50e-10`. I migliori gap misurati su iterati con entrambi i
+residui di fattibilità interni entro `1e-8` sono i seguenti.
+
+| Istanza | Residuo primale | Residuo duale | Gap relativo | Parete (s) | Picco RSS (GiB) | Ottimo verificato |
+|---|---:|---:|---:|---:|---:|---|
+| chainsing-50000-3 | `6.94e-11` | `1.29e-11` | `2.38e-7` | 4.328 | 0.61 | — |
+| chainsing-50000-2 | `5.53e-10` | `7.82e-11` | `4.45e-6` | 5.581 | 0.85 | — |
+
+I tempi di parete sono quelli al rifiuto della direzione, con
+il ripiego LU disattivato nella sonda. I residui della tabella
+appartengono agli iterati diagnostici del solver. Entrambe le
+istanze restano senza un ottimo verificato sul CBF a `1e-8`.
+Usando solo il predittore affine nella fase finale, entrambi i
+casi arrivano a 400 iterazioni con direzioni accettate e un gap
+ancora sopra soglia. L'implementazione pubblicata comprende il
+residuo compensato per il raffinamento LDL e la forma stabile
+della radice nel passo SOC. Il prototipo di rango due resta
+una prova locale.
+
+### Precisione della direzione e pavimento di margine su chainsing
+
+Terza verifica del **2026-12-16**, stessi CBF, soglia `1e-8`, un
+thread, 60 s e 8 GiB, con il worker che ricalcola i residui sul
+modello originale. Rispetto alla seconda verifica il prototipo di
+rango due cambia quattro cose, tutte nel ramo QD largo:
+
+- le direzioni di Newton si raffinano fino a `1e-11` (quattro
+  cicli di GMRES) invece di fermarsi a `1e-8`; il rifiuto a `1e-8`
+  resta;
+- niente passo di sola centratura nella fase finale, e `sigma` non
+  scende sotto `0.3`;
+- i coni da tre coordinate il cui margine primale relativo
+  `det(s)/s0^2` scende sotto `5e-9` vengono spostati alla testa a
+  quel margine (uno spostamento di circa `2.5e-9` relativo, assorbito
+  dal residuo primale che la variabile `s` porta con sé);
+- il pavimento resta attivo solo finché il residuo duale è sotto
+  `1e-9`.
+
+La diagnosi misurata sul caso `-2` è questa. Con direzioni a `1e-8`
+e passo finale di sola centratura il passo primale si riduce a
+`1e-8` perché il cono largo arriva a `det(s)/s0^2 = 1e-16`; con direzioni a `1e-11` il cono largo resta
+centrato (`det(s)/s0^2 = 1.8e-12`, `det(lambda)/lambda0^2 =
+3.1e-12`) e il limite passa ai coni da tre coordinate, il cui margine
+primale scende a `1e-12`–`4e-15` mentre quello duale resta `6e-9`.
+Una scala per cono non modifica il prodotto `s0*lambda0` né i margini
+relativi, quindi non aiuta.
+
+| Istanza | Esito | Solve (s) | Obiettivo | Gap | Residuo primale | Residuo duale | Picco RSS (GiB) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| chainsing-50000-3 | ottimo verificato | 30.524 | `1513.4130027` | `8.56e-9` | `5.49e-9` | `2.60e-13` | 0.69 |
+| chainsing-50000-2 | rifiuto della direzione | 57.2 | — | `1.8e-7`–`2.6e-7` | — | — | 0.90 |
+
+Per `-3` il verificatore indipendente misura una complementarità di
+`6.25e-9` e un errore di obiettivo nullo. Su questo caso Clarabel 0.11.1
+chiude con `AlmostSolved` e un errore KKT di `7.21e-8`. Il caso `-2`
+non converge entro 60 s con questi parametri: il gap si ferma tra
+`1.8e-7` e `2.6e-7` e il raffinamento fallisce a una direzione. Il
+prototipo resta una prova locale e non è nel repository: il criterio
+per portarlo nel percorso predefinito richiede entrambe le istanze.
+
 ## Pilota QP Mittelmann
 
 Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con

@@ -63,6 +63,8 @@ systems, not arbitrary symmetric indefinite matrices.
 
 Every solve is checked against the **unregularized** symmetric matrix.
 The maximum residual divided by `1 + max(abs(rhs))` must be at most `1e-8`.
+The residual accumulation retains the rounding error of each product
+and sum. This matters when large terms cancel in a row of the KKT matrix.
 Up to four correction solves are allowed, stopping on stagnation. Failure
 leaves the caller's RHS unchanged. A rejected IPM direction disables this
 backend for that solve and restarts the same iteration through the legacy

@@ -88,7 +88,9 @@ double socp_step_len(const double *v, const double *dv, int type, int k) {
     double disc = B * B - 4.0 * A * C;
     if (disc < 0.0) return 1.0;
     double sq = sqrt(disc);
-    double r2 = (-B + sq) / (2.0 * A);
+    /* For a positive B the subtraction can round to zero even when the
+     * first crossing is positive. Use the equivalent rationalized root. */
+    double r2 = B > 0.0 ? -2.0 * C / (B + sq) : (sq - B) / (2.0 * A);
     /* C < 0 (strictly inside).  A > 0: the roots have opposite sign, so the
      * first crossing is r2.  A < 0: dividing by the negative leading coefficient
      * reverses the order of the two roots, and r2 is the crossing again.  The
@@ -793,7 +795,7 @@ struct SocpKkt {
     int N, ncones, ready;
     int *ap, *ai, *slotcone, *slotcol, *off, *dim;
     unsigned char *diagonal;
-    double *ax, *b, *x, *res;
+    double *ax, *b, *x, *res, *spill;
     SpQd *factor;
 };
 
@@ -801,6 +803,7 @@ void socp_kkt_free(SocpKkt *F) {
     if (!F) return;
     free(F->ap); free(F->ai); free(F->slotcone); free(F->slotcol);
     free(F->off); free(F->dim); free(F->diagonal); free(F->ax); free(F->b); free(F->x); free(F->res);
+    free(F->spill);
     spqd_free(F->factor); free(F);
 }
 
@@ -821,7 +824,8 @@ static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
     F->b = (double *)malloc((size_t)N*sizeof(double));
     F->x = (double *)malloc((size_t)N*sizeof(double));
     F->res = (double *)malloc((size_t)N*sizeof(double));
-    if (!F->off || !F->dim || !F->diagonal || !F->b || !F->x || !F->res) goto fail;
+    F->spill = (double *)malloc((size_t)N*sizeof(double));
+    if (!F->off || !F->dim || !F->diagonal || !F->b || !F->x || !F->res || !F->spill) goto fail;
     for (int j = 0; j < N; j++) {
         sign[j] = j < n ? 1 : -1;
         if (tri3_add(&tri, j, j, 0.0)) goto fail;
@@ -910,6 +914,16 @@ static int socp_kkt_update_packed(SocpKkt *F, const double *blocks, const size_t
     return F->ready ? 0 : -1;
 }
 
+/* Accumulate one residual term, retaining the rounding error of both
+ * the product and the sum. Refinement uses the unshifted KKT entries. */
+static void socp_residual_add(double *sum, double *spill, double a, double x) {
+    double old = *sum, product = a*x, updated = old+product;
+    double roundoff = fabs(old) >= fabs(product)
+        ? (old-updated)+product : (product-updated)+old;
+    *spill += roundoff + fma(a,x,-product);
+    *sum = updated;
+}
+
 int socp_kkt_solve(SocpKkt *F, double *rhs) {
     if (!F || !F->ready || !rhs) return -1;
     int N = F->N;
@@ -920,12 +934,16 @@ int socp_kkt_solve(SocpKkt *F, double *rhs) {
     double norm = 1.0+maxabs(F->b, N), prev = INFINITY;
     for (int round = 0; round < 5; round++) {
         memcpy(F->res, F->b, (size_t)N*sizeof(double));
+        memset(F->spill, 0, (size_t)N*sizeof(double));
         for (int j = 0; j < N; j++) for (int q = F->ap[j]; q < F->ap[j+1]; q++) {
-            int i = F->ai[q]; double a = F->ax[q];
-            F->res[i] -= a*F->x[j];
-            if (i != j) F->res[j] -= a*F->x[i];
+            int i = F->ai[q]; double a = -F->ax[q];
+            socp_residual_add(&F->res[i], &F->spill[i], a, F->x[j]);
+            if (i != j) socp_residual_add(&F->res[j], &F->spill[j], a, F->x[i]);
         }
-        for (int j = 0; j < N; j++) if (!isfinite(F->res[j])) return -1;
+        for (int j = 0; j < N; j++) {
+            F->res[j] += F->spill[j];
+            if (!isfinite(F->res[j])) return -1;
+        }
         double err = maxabs(F->res, N)/norm;
         if (!isfinite(err)) return -1;
         if (err <= 1e-8) { memcpy(rhs, F->x, (size_t)N*sizeof(double)); return 0; }
