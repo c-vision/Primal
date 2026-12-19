@@ -72,10 +72,50 @@ engine, before modifying the iterate. Scaling or factorization refusal also
 retains the legacy path. Final publication uses the existing IPM stopping
 criteria and public solution checks; tolerances are unchanged.
 
+### Wide Lorentz blocks
+
+`GMB_SOCP_LDL_WIDE=1` enables a separate experimental route for
+large, equality-heavy sparse models. A Lorentz block with
+$w=(w_0,\bar w)$, $r=\|\bar w\|_2$ and $\rho=w_0^2-r^2$ has
+
+$$
+Q(w)=\rho I+2r(w_0+r)e_+e_+^T-2r(w_0-r)e_-e_-^T,
+\qquad e_\pm=(1,\pm\bar w/r)/\sqrt{2}.
+$$
+
+When $r=0$, only the diagonal remains. The two rank-one terms
+become two signed border columns, ordered after the sparse core.
+The storage for a block of dimension $m$ is $O(m)$.
+Eliminating the border recovers the original Newton equations.
+The direction gate checks the unregularized residual after this
+elimination. Krylov refinement reuses the LDL factor when ordinary
+refinement stalls.
+
+In the second-order corrector, $W=Q(\sqrt w)$ and $Q(w)=W^2$.
+The wide branch forms the contribution to the Newton right-hand
+side using $Wq$ directly. This avoids forming $W^{-1}q$ and then
+multiplying it by $Q(w)$ near the cone boundary. At publication,
+the solver can snap near-active singleton bounds with a positive
+multiplier and reconstruct their zero-cost affine cone copies.
+An equality or bound can contribute a signed error to the measured
+complementarity. In the original CBF coordinates, stationarity implies
+
+$$
+c^Tx+b^Ty = x^Tz + (Ax+b)^Ty .
+$$
+
+The gap on the left can be small even when the two products on the
+right are individually large. The wide route checks both products
+and keeps a polished candidate when the primal and complementarity
+checks pass. If the candidate fails, the interior-point method
+continues from the original iterate.
+[Measurements and reproduction](../docs/mittelmann.md#wide-cone-augmented-kkt)
+
 ## Evidence and limits
 
 T284 checks sparse LDL against known points and dense LU, including numerical
-refactorization with structural zeros and changed scaling. T285 checks all
+refactorization with structural zeros, changed scaling, and fixed border columns.
+T285 checks all
 equations of independently assembled symmetric systems and rejection of
 invalid data. T286 checks public primal/dual feasibility, objective and gap
 on coupled SOCs, unequal costs and rotated cones, against the legacy solver.

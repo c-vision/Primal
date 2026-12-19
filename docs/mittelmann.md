@@ -50,6 +50,28 @@ error must pass at `1e-8`. A timing win requires verified optima with
 matching objectives and the same winner across three alternating runs.
 [Large SOCP results](../BENCHMARKS.md#pilota-large-socp-mittelmann)
 
+### Wide-cone augmented KKT
+
+Pass `--wide-kkt` to enable Primal's experimental sparse augmented
+KKT. The runner sets `GMB_SOCP_LDL_WIDE=1` for the Primal worker.
+The same model validation and independent KKT checks apply.
+
+```sh
+for case in chainsing-50000-3 chainsing-50000-2; do
+  python tools/mittelmann_socp.py --download --cases "$case" --wide-kkt \
+    --library out/mittelmann/socp-build/libprimal.dylib \
+    --build 'Apple clang -std=c99 -O2 -Wall -Wextra -Werror -pedantic' \
+    --tol 1e-8 --limit 60 --wall-limit 60 --memory-limit-mib 8192 \
+    --out "out/mittelmann/large-socp/wide-$case"
+done
+```
+
+The route applies to sparse systems with at least 100,000 KKT rows,
+1,000 equality rows and a Lorentz block wider than 32 coordinates.
+The two auxiliary columns for a wide block act only on the Newton
+system. The output is checked in the original CBF coordinates.
+[Wide KKT results](../BENCHMARKS.md#kkt-aumentato-con-correzione-diretta)
+
 ## QP pilot
 
 The pilot uses the archived QPS files of the Maros–Mészáros convex QP set.

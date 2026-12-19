@@ -270,6 +270,35 @@ all'iterazione 384 e oscilla tra `4e-8` e `5e-8`; il passo primale resta
 limitato dai coni da tre coordinate. Il prototipo resta una prova locale e non è nel repository: il criterio
 per portarlo nel percorso predefinito richiede entrambe le istanze.
 
+### KKT aumentato con correzione diretta
+
+Misurato il **2026-12-19** su Apple M5 Max con Apple clang 21 a `-O2`.
+Un run per istanza e solver, un thread, limite di 60 s nel solver e
+60 s di parete, 8 GiB di RSS per processo. Il runner
+`tools/mittelmann_socp.py --wide-kkt` abilita il percorso sperimentale
+di Primal. Clarabel è alla versione 0.11.1. Per entrambi il verificatore
+indipendente applica `1e-8` a tutti gli errori scalati sul CBF originale.
+
+Il correttore del cono largo usa direttamente la trasformazione
+bilanciata nel termine noto. Dopo i controlli di fattibilità e gap,
+il solver verifica anche i due prodotti di complementarità. Può
+proiettare i bound singleton quasi attivi e ricostruire le copie
+affini a costo zero, poi ricontrolla il punto prima di pubblicarlo.
+
+| Istanza | Solver | Esito | Solve (s) | Parete (s) | RSS (GiB) | Obiettivo | Residuo primale | Residuo duale | Complementarità | Gap relativo |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| chainsing-50000-3 | Primal | ottimo verificato | 17.309 | 18.067 | 0.70 | `1513.4129875802` | `4.48e-10` | `1.44e-12` | `7.54e-09` | `3.80e-09` |
+| chainsing-50000-3 | Clarabel | AlmostSolved, fuori soglia | 2.607 | 3.219 | 0.61 | `1513.4128558125` | `4.91e-09` | `1.03e-13` | `7.21e-08` | `4.72e-09` |
+| chainsing-50000-2 | Primal | ottimo verificato | 44.167 | 45.400 | 0.87 | `1513.4129583309` | `5.32e-09` | `7.29e-19` | `9.98e-09` | `6.78e-09` |
+| chainsing-50000-2 | Clarabel | ottimo verificato | 4.110 | 4.879 | 0.81 | `1513.4129214924` | `1.21e-09` | `1.66e-13` | `8.38e-09` | `1.13e-09` |
+
+Il tempo di solve di Primal copre `PRIMAL_optimize`; quello di Clarabel
+esclude la costruzione del solver. Il tempo di parete comprende lettura,
+setup, solve e verifica. Queste misure sono un confronto a esecuzione
+singola.
+[Protocollo di riproduzione](docs/mittelmann.md#wide-cone-augmented-kkt) ·
+[Derivazione del KKT](algorithms/socp_symmetric_kkt.md#wide-lorentz-blocks)
+
 ## Pilota QP Mittelmann
 
 Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con

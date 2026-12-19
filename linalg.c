@@ -1549,8 +1549,8 @@ void spqd_free(SpQd *F) {
 }
 
 static SpQd *spqd_build(int n, const int *Ap, const int *Ai, const int *sign,
-                        int large) {
-    if (n <= 0 || !Ap || !Ai || !sign || Ap[0] != 0) return NULL;
+                        int large, int tail) {
+    if (n <= 0 || tail<0 || tail>=n || !Ap || !Ai || !sign || Ap[0] != 0) return NULL;
     for (int j = 0; j < n; j++) {
         if (Ap[j+1] < Ap[j] || (sign[j] != 1 && sign[j] != -1)) return NULL;
         int diagonal = 0;
@@ -1563,7 +1563,13 @@ static SpQd *spqd_build(int n, const int *Ap, const int *Ai, const int *sign,
     SpQd *F = (SpQd *)calloc(1, sizeof(*F));
     if (!F) return NULL;
     F->n = n; F->nz = Ap[n];
-    F->perm = large ? sym_quotient_order(n, Ap, Ai) : sym_amd_order(n, Ap, Ai);
+    F->perm = large ? sym_quotient_order(n-tail, Ap, Ai) : sym_amd_order(n, Ap, Ai);
+    if(F->perm&&tail) {
+        int *full=realloc(F->perm,(size_t)n*sizeof(*full));
+        if(!full){spqd_free(F);return NULL;}
+        F->perm=full;
+        for(int j=n-tail;j<n;j++)F->perm[j]=j;
+    }
     F->ap = (int *)calloc((size_t)n+1, sizeof(int));
     F->ai = (int *)malloc((size_t)F->nz*sizeof(int));
     F->map = (int *)malloc((size_t)F->nz*sizeof(int));
@@ -1659,11 +1665,15 @@ static SpQd *spqd_build(int n, const int *Ap, const int *Ai, const int *sign,
 }
 
 SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign) {
-    return spqd_build(n, Ap, Ai, sign, 0);
+    return spqd_build(n, Ap, Ai, sign, 0, 0);
 }
 
 SpQd *spqd_analyze_large(int n, const int *Ap, const int *Ai, const int *sign) {
-    return spqd_build(n, Ap, Ai, sign, 1);
+    return spqd_build(n, Ap, Ai, sign, 1, 0);
+}
+
+SpQd *spqd_analyze_tail(int n,int tail,const int *Ap,const int *Ai,const int *sign) {
+    return spqd_build(n,Ap,Ai,sign,1,tail);
 }
 
 static int spqd_factor_impl(SpQd *F, const double *Ax, double regularization, int equilibrate) {

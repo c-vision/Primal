@@ -20541,6 +20541,8 @@ static void test_t284(void) {
     SpQd *f = spqd_analyze(N, ap, ai, sign);
     check(f != NULL, "symbolic factor exists");
     if (!f) return;
+    SpQd *border = spqd_analyze_tail(N, 2, ap, ai, sign);
+    check(border != NULL, "symbolic factor with two fixed trailing columns");
     check(spqd_solve(f, rhs) != 0, "solve rejects an unfactored analysis");
     for (int variant = 0; variant < 3; variant++) {
         memset(a, 0, sizeof(a));
@@ -20557,6 +20559,15 @@ static void test_t284(void) {
         }
         LuFact *dense = dmat_lu_factor(a, N);
         check(dense && dmat_lu_solve(dense, ref) == 0, "dense oracle solved");
+        if (border) {
+            double trailing[N], error = 0;
+            memcpy(trailing, rhs, sizeof(trailing));
+            check(spqd_factor(border, ax, 0.0) == 0, "bordered numeric refactor");
+            check(spqd_solve(border, trailing) == 0, "bordered triangular solves");
+            for (int i = 0; i < N; i++)
+                error = fmax(error, fabs(trailing[i]-(i*.25-1)));
+            check(error < 1e-10, "bordered factors recover the known point");
+        }
         check(spqd_factor(f, ax, 0.0) == 0, "numeric refactor with same symbolic pattern");
         check(spqd_solve(f, rhs) == 0, "sparse triangular solves");
         double err = 0, residual = 0;
@@ -20575,6 +20586,7 @@ static void test_t284(void) {
     check(spqd_factor(f, ax, 0.0) != 0, "nonfinite factor rejected");
     check(spqd_solve(f, rhs) != 0, "failed refactor invalidates old factors");
     spqd_free(f);
+    spqd_free(border);
     int badap[2] = {0, 1}, badi[1] = {1}, badsign[1] = {1};
     check(spqd_analyze(1, badap, badi, badsign) == NULL, "invalid upper triangle rejected");
 }

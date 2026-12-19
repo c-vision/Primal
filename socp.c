@@ -40,6 +40,7 @@
 #include <math.h>
 #include <float.h>
 #include <stdint.h>
+#include <limits.h>
 #include "socp.h"
 #include "linalg.h"
 
@@ -791,8 +792,11 @@ static int tri3_to_csc(int ncol,const Tri3*t,int **op,int **oi,double **ov){
 /* Cached symmetric NT KKT. The lower right block is -Q(w), so adding
  * +delta to primal variables and -delta elsewhere is quasi-definite when
  * Q(w) is positive definite. The solve gate measures the UNSHIFTED matrix. */
+#define NT_MAXK 32
+
 struct SocpKkt {
-    int N, ncones, ready;
+    int N, original_N, cone_base, ncones, ready;
+    int *wide_aux;
     int *ap, *ai, *slotcone, *slotcol, *off, *dim;
     unsigned char *diagonal;
     double *ax, *b, *x, *res, *spill;
@@ -802,22 +806,25 @@ struct SocpKkt {
 void socp_kkt_free(SocpKkt *F) {
     if (!F) return;
     free(F->ap); free(F->ai); free(F->slotcone); free(F->slotcol);
-    free(F->off); free(F->dim); free(F->diagonal); free(F->ax); free(F->b); free(F->x); free(F->res);
-    free(F->spill);
-    spqd_free(F->factor); free(F);
+    free(F->off); free(F->dim); free(F->diagonal); free(F->wide_aux); free(F->ax); free(F->b); free(F->x); free(F->res);
+    free(F->spill); spqd_free(F->factor); free(F);
 }
 
 static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
-                                  const SocpCone *cones, const SpMat *G) {
+                                  const SocpCone *cones, const SpMat *G, int large) {
     int K = 0;
     for (int k = 0; k < ncones; k++) K += cones[k].nmem;
-    int N = n+p+K;
-    if (N <= 0) return NULL;
+    int original_N = n+p+K, extra = 0;
+    if (large) for (int k=0;k<ncones;k++)
+        if (cones[k].type != 0 && cones[k].nmem > NT_MAXK) extra+=2;
+    if (original_N<=0 || extra>INT_MAX-original_N) return NULL;
+    int N = original_N+extra;
     SocpKkt *F = (SocpKkt *)calloc(1, sizeof(*F));
     Tri3 tri = {0};
     int *sign = (int *)malloc((size_t)N*sizeof(int));
     if (!F || !sign) { free(F); free(sign); return NULL; }
-    F->N = N; F->ncones = ncones;
+    F->N = N; F->original_N = original_N; F->cone_base = n+p; F->ncones = ncones;
+    F->wide_aux = malloc((size_t)(ncones>0?ncones:1)*sizeof(*F->wide_aux));
     F->off = (int *)malloc((size_t)(ncones > 0 ? ncones : 1)*sizeof(int));
     F->dim = (int *)malloc((size_t)(ncones > 0 ? ncones : 1)*sizeof(int));
     F->diagonal = malloc((size_t)(ncones > 0 ? ncones : 1));
@@ -825,20 +832,26 @@ static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
     F->x = (double *)malloc((size_t)N*sizeof(double));
     F->res = (double *)malloc((size_t)N*sizeof(double));
     F->spill = (double *)malloc((size_t)N*sizeof(double));
-    if (!F->off || !F->dim || !F->diagonal || !F->b || !F->x || !F->res || !F->spill) goto fail;
+    if (!F->off || !F->dim || !F->diagonal || !F->wide_aux || !F->b || !F->x || !F->res || !F->spill) goto fail;
     for (int j = 0; j < N; j++) {
-        sign[j] = j < n ? 1 : -1;
-        if (tri3_add(&tri, j, j, 0.0)) goto fail;
+        sign[j] = (j<n || (j>=original_N && (j-original_N)%2==0)) ? 1 : -1;
+        if (tri3_add(&tri, j, j, j>=original_N ? sign[j] : 0.0)) goto fail;
     }
     for (int i = 0; i < p; i++) for (int q = E->rp[i]; q < E->rp[i+1]; q++)
         if (tri3_add(&tri, E->ri[q], n+i, E->rv[q])) goto fail;
     for (int i = 0; i < K; i++) for (int q = G->rp[i]; q < G->rp[i+1]; q++)
         if (tri3_add(&tri, G->ri[q], n+p+i, -G->rv[q])) goto fail;
-    int off = 0;
+    int off = 0, aux = original_N;
     for (int k = 0; k < ncones; k++) {
         int d = cones[k].nmem; F->off[k] = off; F->dim[k] = d;
         F->diagonal[k] = cones[k].type == 0;
-        if (!F->diagonal[k])
+        F->wide_aux[k]=-1;
+        if (large && !F->diagonal[k] && d>NT_MAXK) {
+            F->wide_aux[k]=aux;
+            for(int j=0;j<2;j++)for(int i=0;i<d;i++)
+                if(tri3_add(&tri,n+p+off+i,aux+j,0.0))goto fail;
+            aux+=2;
+        } else if (!F->diagonal[k])
             for (int j = 0; j < d; j++) for (int i = 0; i < j; i++)
                 if (tri3_add(&tri, n+p+off+i, n+p+off+j, 0.0)) goto fail;
         off += d;
@@ -851,7 +864,7 @@ static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
     F->slotcol = (int *)malloc((size_t)nz*sizeof(int));
     if (!F->slotcone || !F->slotcol) goto fail;
     int cone = 0;
-    for (int j = 0; j < N; j++) {
+    for (int j = 0; j < original_N; j++) {
         while (cone+1 < ncones && j >= n+p+F->off[cone]+F->dim[cone]) cone++;
         for (int q = F->ap[j]; q < F->ap[j+1]; q++) {
             F->slotcone[q] = -1; F->slotcol[q] = 0;
@@ -859,11 +872,23 @@ static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
                 int base = n+p+F->off[cone];
                 F->slotcone[q] = cone;
                 F->slotcol[q] = j-base;
-                if (!F->diagonal[cone]) F->slotcol[q] += (F->ai[q]-base)*F->dim[cone];
+                if (!F->diagonal[cone] && F->wide_aux[cone]<0) F->slotcol[q] += (F->ai[q]-base)*F->dim[cone];
             }
         }
     }
-    F->factor = spqd_analyze(N, F->ap, F->ai, sign);
+    for (int k=0;k<ncones;k++) if(F->wide_aux[k]>=0) {
+        int base=n+p+F->off[k], d=F->dim[k];
+        for(int j=0;j<2;j++) {
+            int col=F->wide_aux[k]+j;
+            for(int q=F->ap[col];q<F->ap[col+1];q++) {
+                int i=F->ai[q];
+                F->slotcone[q]=i==col ? -1 : k;
+                F->slotcol[q]=i==col ? 0 : (j+1)*d+i-base;
+            }
+        }
+    }
+    F->factor = large ? spqd_analyze_tail(N, extra, F->ap, F->ai, sign)
+                      : spqd_analyze(N, F->ap, F->ai, sign);
     if (!F->factor) goto fail;
     free(sign); free(tri.r); free(tri.c); free(tri.v);
     return F;
@@ -884,7 +909,7 @@ SocpKkt *socp_kkt_create(int n, int p, const double *E, int ncones,
     if (spmat_init(&SE, E, p, n) || spmat_init(&SG, G, K, n)) {
         spmat_free(&SE); spmat_free(&SG); return NULL;
     }
-    SocpKkt *F = socp_kkt_create_sp(n, p, &SE, ncones, cones, &SG);
+    SocpKkt *F = socp_kkt_create_sp(n, p, &SE, ncones, cones, &SG, 0);
     spmat_free(&SE); spmat_free(&SG); return F;
 }
 
@@ -910,8 +935,120 @@ static int socp_kkt_update_packed(SocpKkt *F, const double *blocks, const size_t
         int k = F->slotcone[q];
         if (k >= 0) F->ax[q] = -blocks[offset[k]+F->slotcol[q]];
     }
-    F->ready = spqd_factor(F->factor, F->ax, 1e-10) == 0;
+    double reg=F->N>=100000 ? 1e-12 : 1e-10;
+    F->ready=spqd_factor(F->factor,F->ax,reg)==0;
+    if(!F->ready&&reg<1e-10)F->ready=spqd_factor(F->factor,F->ax,1e-10)==0;
     return F->ready ? 0 : -1;
+}
+
+/* B = b - A*x. Keep the rounded product and its FMA remainder,
+ * as well as the spill from adding it to the running sum. */
+static void qd_accumulate(double *sum, double *spill, double a, double x) {
+    double product = a*x, old = *sum, updated = old+product;
+    *spill += fabs(old)>=fabs(product)
+        ? (old-updated)+product+fma(a,x,-product)
+        : (product-updated)+old+fma(a,x,-product);
+    *sum = updated;
+}
+
+static double qd_residual(SocpKkt *F, double *spill) {
+    int n = F->N;
+    memcpy(F->res,F->b,(size_t)n*sizeof(*F->res));
+    memset(spill,0,(size_t)n*sizeof(*spill));
+    for (int j=0;j<n;j++) for (int q=F->ap[j];q<F->ap[j+1];q++) {
+        int i=F->ai[q]; double a=-F->ax[q];
+        qd_accumulate(&F->res[i],&spill[i],a,F->x[j]);
+        if(i!=j) qd_accumulate(&F->res[j],&spill[j],a,F->x[i]);
+    }
+    for (int i=0;i<n;i++) { F->res[i]+=spill[i]; if(!isfinite(F->res[i])) return INFINITY; }
+    double err=maxabs(F->res,n);
+    /* Schur-complement residual on the original Newton unknowns too.
+     * Correcting the auxiliary equations changes the cone rows. */
+    for (int k=0;k<F->ncones;k++) if(F->wide_aux[k]>=0) {
+        int a=F->wide_aux[k], base=F->cone_base+F->off[k];
+        int first=F->ap[a]+1, next=F->ap[a+1]+1;
+        for(int j=0;j<F->dim[k];j++) {
+            double r=F->res[base+j];
+            r=fma(-F->ax[first+j],F->res[a],r);
+            r=fma(F->ax[next+j],F->res[a+1],r);
+            err=fmax(err,fabs(r));
+        }
+    }
+    return err;
+}
+
+static void qd_multiply(const SocpKkt *F, const double *x, double *y) {
+    memset(y,0,(size_t)F->N*sizeof(*y));
+    for (int j=0;j<F->N;j++) for (int q=F->ap[j];q<F->ap[j+1];q++) {
+        int i=F->ai[q]; double a=F->ax[q];
+        y[i]=fma(a,x[j],y[i]);
+        if(i!=j)y[j]=fma(a,x[i],y[j]);
+    }
+}
+
+static double qd_dot(const double *a,const double *b,int n) {
+    double ans=0;
+    for(int i=0;i<n;i++)ans+=a[i]*b[i];
+    return ans;
+}
+
+/* Right-preconditioned restarted GMRES on the unshifted KKT. Arnoldi
+ * directions reuse the shifted LDL; a true residual decides acceptance. */
+static double qd_gmres(SocpKkt *F, double *spill, double tolerance) {
+    enum { STEPS=8, LEADING=STEPS+1 };
+    int n=F->N;
+    double *vectors=malloc((size_t)(2*STEPS+1)*n*sizeof(*vectors));
+    if(!vectors)return INFINITY;
+    double result=INFINITY;
+    double *zbase=vectors+(size_t)(STEPS+1)*n;
+    for(int cycle=0;cycle<4;cycle++) {
+        double H[STEPS][LEADING]={{0}}, c[STEPS], sine[STEPS], g[LEADING]={0};
+        double beta=sqrt(qd_dot(F->res,F->res,n));
+        if(!(beta>0)||!isfinite(beta))break;
+        g[0]=beta;
+        for(int i=0;i<n;i++)vectors[i]=F->res[i]/beta;
+        int used=0;
+        for(int k=0;k<STEPS;k++) {
+            double *v=vectors+(size_t)k*n;
+            double *z=zbase+(size_t)k*n;
+            double *w=v+n;
+            memcpy(z,v,(size_t)n*sizeof(*z));
+            if(spqd_solve(F->factor,z))break;
+            qd_multiply(F,z,w);
+            for(int pass=0;pass<2;pass++)for(int j=0;j<=k;j++) {
+                const double *q=vectors+(size_t)j*n;
+                double proj=qd_dot(q,w,n); H[k][j]+=proj;
+                for(int i=0;i<n;i++)w[i]-=proj*q[i];
+            }
+            double next=sqrt(qd_dot(w,w,n));
+            if(!isfinite(next))break;
+            H[k][k+1]=next;
+            if(next>0)for(int i=0;i<n;i++)w[i]/=next;
+            for(int j=0;j<k;j++) {
+                double a=H[k][j],b=H[k][j+1];
+                H[k][j]=c[j]*a+sine[j]*b;
+                H[k][j+1]=c[j]*b-sine[j]*a;
+            }
+            double diag=H[k][k], hyp=hypot(diag,next);
+            if(!(hyp>0)||!isfinite(hyp))break;
+            c[k]=diag/hyp; sine[k]=next/hyp; H[k][k]=hyp;
+            g[k+1]=-sine[k]*g[k]; g[k]*=c[k]; used=k+1;
+            if(fabs(g[k+1])<=tolerance || next==0)break;
+        }
+        if(!used)break;
+        for(int j=used-1;j>=0;j--) {
+            for(int k=j+1;k<used;k++)g[j]-=H[k][j]*g[k];
+            g[j]/=H[j][j];
+        }
+        for(int j=0;j<used;j++) {
+            const double *z=zbase+(size_t)j*n;
+            for(int i=0;i<n;i++)F->x[i]+=g[j]*z[i];
+        }
+        result=qd_residual(F,spill);
+        if(result<=tolerance)break;
+    }
+    free(vectors);
+    return result;
 }
 
 /* Accumulate one residual term, retaining the rounding error of both
@@ -924,7 +1061,7 @@ static void socp_residual_add(double *sum, double *spill, double a, double x) {
     *sum = updated;
 }
 
-int socp_kkt_solve(SocpKkt *F, double *rhs) {
+static int socp_kkt_solve_small(SocpKkt *F, double *rhs) {
     if (!F || !F->ready || !rhs) return -1;
     int N = F->N;
     for (int j = 0; j < N; j++) if (!isfinite(rhs[j])) return -1;
@@ -958,6 +1095,41 @@ int socp_kkt_solve(SocpKkt *F, double *rhs) {
     return -1;
 }
 
+int socp_kkt_solve(SocpKkt *F, double *rhs) {
+    if (!F || !F->ready || !rhs) return -1;
+    int N = F->N;
+    if (N == F->original_N) return socp_kkt_solve_small(F,rhs);
+    int core=F->original_N;
+    for (int j = 0; j < core; j++) if (!isfinite(rhs[j])) return -1;
+    memcpy(F->b, rhs, (size_t)core*sizeof(double));
+    memset(F->b+core,0,(size_t)(N-core)*sizeof(double));
+    memcpy(F->x, F->b, (size_t)N*sizeof(double));
+    if (spqd_solve(F->factor, F->x)) return -1;
+    double norm = 1.0+maxabs(F->b, N), prev = INFINITY;
+    double *spill = F->spill;
+    int rc=-1;
+    const double acc_target=1e-11,acc_gate=1e-8;
+    for (int round = 0; round < 5; round++) {
+        double err=qd_residual(F,spill)/norm;
+        rc=0;
+        for(int j=0;j<N;j++)if(!isfinite(F->res[j])) {rc=-1;break;}
+        if(rc<0 || !isfinite(err)) {rc=-1;break;}
+        if(err<=acc_target)break;
+        rc=-1;
+        if(!(err<prev)||round==4||err<=acc_gate) {
+            double corrected=qd_gmres(F,spill,acc_target*norm)/norm;
+            if(getenv("GMB_DBG_NT"))fprintf(stderr,"socp QD Krylov %.6g -> %.6g\n",err,corrected);
+            if(corrected<=acc_gate)rc=0;
+            break;
+        }
+        prev=err;
+        if(spqd_solve(F->factor,F->res))break;
+        for(int j=0;j<N;j++)F->x[j]+=F->res[j];
+    }
+    if(!rc)memcpy(rhs,F->x,(size_t)core*sizeof(*rhs));
+    return rc;
+}
+
 /* =====================================================================
  * Nesterov-Todd (NT) scaling for the second-order cone (SOC), used by the
  * sparse conic IPM below.
@@ -977,7 +1149,7 @@ int socp_kkt_solve(SocpKkt *F, double *rhs) {
  * reports the block as degenerate and the iteration falls back to the
  * augmented sparse-LU direction (robust near the optimum).
  * ===================================================================== */
-#define NT_MAXK 32
+
 /* Largest diagonal shift, as a fraction of max|H|, that the NT path will accept
  * to repair a failed H factorization before handing the iteration to the
  * augmented LU.  Measured margins: legitimate near-singular retries need
@@ -1071,6 +1243,93 @@ static int nt_setup(const double *s,const double *lam,int k,double *w,double *Qw
     return 0;
 }
 
+/* The head and tail squares nearly cancel at the cone boundary.
+ * Use the same compensated product sums for the metric and the step. */
+static double nt_det_stable(const double *v,int k) {
+    double d=0,e=0;
+    qd_accumulate(&d,&e,v[0],v[0]);
+    for(int i=1;i<k;i++)qd_accumulate(&d,&e,-v[i],v[i]);
+    return d+e;
+}
+static double nt_step_stable(const double *v,const double *dv,int kind,int k) {
+    if(kind==0)return socp_step_len(v,dv,kind,k);
+    double C=nt_det_stable(v,k), A=-nt_det_stable(dv,k);
+    if(!(C>0)||!(v[0]>0))return 0;
+    double B=0,e=0;
+    qd_accumulate(&B,&e,-v[0],dv[0]);
+    for(int i=1;i<k;i++)qd_accumulate(&B,&e,v[i],dv[i]);
+    B=2*(B+e);
+    if(fabs(A)<1e-300)return B>0 ? fmin(1,C/B) : 1;
+    double disc=fma(4*A,C,B*B);
+    if(disc<0)return 1;
+    double sq=sqrt(disc), root=B>=0 ? 2*C/(B+sq) : (sq-B)/(2*A);
+    return root>=0 ? fmin(root,1) : 1;
+}
+static double nt_inside_step(int nc,const SocpCone *cones,const double *x,
+                             const double *dx,double alpha) {
+    for(int retry=0;retry<16;retry++) {
+        int off=0,ok=1;
+        for(int k=0;k<nc&&ok;k++) {
+            int kk=cones[k].nmem;
+            if(cones[k].type==0) {
+                for(int i=0;i<kk;i++)if(!(x[off+i]+alpha*dx[off+i]>0)){ok=0;break;}
+            } else {
+                double head=x[off]+alpha*dx[off], det=0, err=0;
+                qd_accumulate(&det,&err,head,head);
+                for(int i=1;i<kk;i++) {
+                    double v=x[off+i]+alpha*dx[off+i];
+                    qd_accumulate(&det,&err,-v,v);
+                }
+                ok=head>0 && det+err>0;
+            }
+            off+=kk;
+        }
+        if(ok)return alpha;
+        alpha*=0.5;
+    }
+    return 0;
+}
+
+/* Direct Lorentz NT point. Normalizing s and lambda to unit
+ * determinant gives w proportional to s + rho J lambda, with
+ * rho = sqrt(det(s)/det(lambda)) and J reversing the tail.
+ * Form the small determinants in extended precision near the boundary. */
+static int nt_qd_metric(const double *s, const double *lam, int k,
+                        double *w, double *Q, double *sinv) {
+    long double ds=nt_det_stable(s,k), dl=nt_det_stable(lam,k);
+    double inner=0, spill=0;
+    for(int i=0;i<k;i++)qd_accumulate(&inner,&spill,s[i],lam[i]);
+    long double dot=inner+spill;
+    if (!(ds > 0 && dl > 0 && dot > 0 && s[0] > 0 && lam[0] > 0)) return -1;
+    long double root_s = sqrtl(ds), root_l = sqrtl(dl);
+    long double rho = root_s/root_l;
+    long double denom = sqrtl(2*(dot+root_s*root_l));
+    w[0] = (double)((s[0]+rho*lam[0])/denom);
+    sinv[0] = (double)(s[0]/ds);
+    for (int i = 1; i < k; i++) {
+        w[i] = (double)((s[i]-rho*lam[i])/denom);
+        sinv[i] = (double)(-s[i]/ds);
+    }
+    if(k>NT_MAXK) {
+        double r=0;
+        for(int i=1;i<k;i++)r=hypot(r,w[i]);
+        double plus=w[0]+r, minus=(double)rho/plus;
+        double u=sqrt(plus*r), v=sqrt(minus*r);
+        Q[k]=-u; Q[2*k]=-v;
+        Q[0]=(double)rho;
+        for(int i=1;i<k;i++) {
+            double direction=r>0 ? w[i]/r : 0;
+            Q[i]=(double)rho; Q[k+i]=-u*direction; Q[2*k+i]=v*direction;
+        }
+        return 0;
+    }
+    for (int i = 0; i < k; i++) for (int j = 0; j < k; j++) {
+        double diag = i == j ? (i ? (double)rho : -(double)rho) : 0.0;
+        Q[i*k+j] = fma(2*w[i],w[j],diag);
+    }
+    return 0;
+}
+
 /* Second-order complementarity correction in balanced NT coordinates.
  * W=Q(sqrt(w)), v=W*lambda=W^-1*s. The returned dual shift satisfies
  * A(v) W shift = -(W^-1 ds_aff) o (W dlambda_aff). */
@@ -1105,6 +1364,42 @@ int socp_nt_corrector(int type,int k,const double *w,const double *s,
     }
     return 0;
 }
+static void nt_Qapply_wide(const double *v,const double *z,int k,double *out) {
+    double dot=v[0]*z[0], det=v[0]*v[0];
+    for(int i=1;i<k;i++){dot+=v[i]*z[i];det-=v[i]*v[i];}
+    out[0]=fma(2*dot,v[0],-det*z[0]);
+    for(int i=1;i<k;i++)out[i]=fma(2*dot,v[i],det*z[i]);
+}
+
+static int nt_corrector_wide(const double *w,const double *lam,int k,
+                             const double *ds,const double *dl,double *out) {
+    double *work=malloc((size_t)7*k*sizeof(*work));
+    if(!work)return -1;
+    double *root=work,*inv=root+k,*v=inv+k,*a=v+k,*b=a+k,*prod=b+k,*q=prod+k;
+    int rc=-1;
+    nt_sqrt(w,k,root);
+    if(nt_inv(root,k,inv))goto done;
+    nt_Qapply_wide(root,lam,k,v);
+    nt_Qapply_wide(inv,ds,k,a);
+    nt_Qapply_wide(root,dl,k,b);
+    nt_amul(a,b,k,prod);
+    double det=nt_det_stable(v,k),num=0,nume=0;
+    qd_accumulate(&num,&nume,v[0],prod[0]);
+    for(int i=1;i<k;i++)qd_accumulate(&num,&nume,-v[i],prod[i]);
+    if(!(det>0)||!(v[0]>0))goto done;
+    q[0]=(num+nume)/det;
+    for(int i=1;i<k;i++)q[i]=(prod[i]-v[i]*q[0])/v[0];
+    nt_Qapply_wide(root,q,k,out);
+    for(int i=0;i<k;i++) {
+        if(!isfinite(out[i]))goto done;
+        out[i]=-out[i];
+    }
+    rc=0;
+done:
+    free(work);
+    return rc;
+}
+
 /* direction context: either the NT Cholesky factors or the sparse-LU factor */
 typedef struct {
     int n,p,K,use_nt,ncones;
@@ -1139,10 +1434,26 @@ static int conic_dir(const DirCtx *c,double sigma,double mu,
             int kk=c->cones[k].nmem;
             const double *block=c->Qw+c->qoff[k];
             int diagonal=c->cones[k].type==0;
+            if(!diagonal && kk>NT_MAXK) {
+                double u=0,v=0;
+                for(int i=0;i<kk;i++) {
+                    double centering=lm[o+i]-sigma*mu*c->sinv[o+i];
+                    u+=block[kk+i]*centering; v+=block[2*kk+i]*centering;
+                }
+                for(int i=0;i<kk;i++) {
+                    double centering=lm[o+i]-sigma*mu*c->sinv[o+i];
+                    c->rhs[n+p+o+i]=rg[o+i]+block[i]*centering+u*block[kk+i]-v*block[2*kk+i];
+                    if(c->correction)c->rhs[n+p+o+i]-=c->correction[o+i];
+                }
+                o+=kk;
+                continue;
+            }
             for(int i=0;i<kk;i++){
                 double t=rg[o+i];
                 for(int j=diagonal?i:0;j<(diagonal?i+1:kk);j++){
-                    t+=block[diagonal?i:i*kk+j]*(lm[o+j]-sigma*mu*c->sinv[o+j]);
+                    double centering=lm[o+j]-sigma*mu*c->sinv[o+j];
+                    if(c->correction) centering-=c->correction[o+j];
+                    t+=block[diagonal?i:i*kk+j]*centering;
                 }
                 c->rhs[n+p+o+i]=t;
             }
@@ -1358,9 +1669,169 @@ int socp_solve_sparse_csr_budget(int n,int p,const SocpCsr *E,const double *d,co
                       double tol_gap,double tol_feas,int max_iter,double *x,double *y,double *lam,
                       int allow_qd, SocpBudget *budget) {
     if(!E||!G)return OPT_MAXITER;
-    return socp_solve_sparse_impl(n,p,NULL,d,c,ncones,cones,NULL,h,
+    int wide=0;
+    if(allow_qd && getenv("GMB_SOCP_LDL_WIDE") && p>=1000 && (size_t)n+p+G->rows>=100000) {
+        for(int k=0;k<ncones;k++) if(cones[k].type!=0 && cones[k].nmem>NT_MAXK) wide++;
+    }
+    if(!wide)return socp_solve_sparse_impl(n,p,NULL,d,c,ncones,cones,NULL,h,
                                   tol_gap,tol_feas,max_iter,x,y,lam,allow_qd,E,G,budget);
+    SocpCsr scaled=*G;
+    const int nnz=G->ptr[G->rows];
+    scaled.val=malloc((size_t)nnz*sizeof(*scaled.val));
+    double *b=malloc((size_t)G->rows*sizeof(*b));
+    if(!scaled.val||!b){free(scaled.val);free(b);return OPT_MEMORY;}
+    for(int k=0,off=0;k<ncones;off+=cones[k++].nmem) {
+        int dim=cones[k].nmem;
+        double scale=cones[k].type!=0&&dim>NT_MAXK ? 1/sqrt((double)dim) : 1;
+        for(int i=off;i<off+dim;i++) {
+            b[i]=h[i]*scale;
+            for(int j=G->ptr[i];j<G->ptr[i+1];j++)scaled.val[j]=G->val[j]*scale;
+        }
+    }
+    int rc=socp_solve_sparse_impl(n,p,NULL,d,c,ncones,cones,NULL,b,
+                                  tol_gap,tol_feas,max_iter,x,y,lam,2,E,&scaled,budget);
+    if(rc==OPT_OK)for(int k=0,off=0;k<ncones;off+=cones[k++].nmem) {
+        int dim=cones[k].nmem;
+        if(cones[k].type!=0&&dim>NT_MAXK) {
+            double scale=1/sqrt((double)dim);
+            for(int i=off;i<off+dim;i++)lam[i]*=scale;
+        }
+    }
+    free(scaled.val);free(b);return rc;
 }
+/* Polish an already solved model by projecting near-active singleton
+ * sides and recovering their private zero-cost affine cone copies. */
+static double qd_complementarity(const SpMat *E,const SpMat *G,const double *d,const double *h,
+                                const double *x,const double *y,const double *lam,
+                                int p,int K,int orthant,double pgap,double *eq,double *slack) {
+    sp_row(E,x,eq,p);
+    sp_row(G,x,slack,K);
+    double dot=0,spill=0;
+    for(int i=0;i<p;i++) qd_accumulate(&dot,&spill,-y[i],eq[i]-d[i]);
+    for(int i=0;i<orthant;i++) qd_accumulate(&dot,&spill,lam[i],slack[i]+h[i]);
+    dot+=spill;
+    return fmax(fabs(dot),fabs(pgap-dot));
+}
+
+static int qd_polish_active(const SpMat *E,const SpMat *G,int n,int p,
+                            const double *d,const double *h,const double *c,
+                            int nc,const SocpCone *cones,double *x,const double *y,
+                            const double *lam,double tf,double tg,double *trial,
+                            double *eq,double *slack) {
+    if(nc<=0)return 0;
+    const int orthant=cones[0].type==0 ? cones[0].nmem : 0;
+    int K=0;
+    for(int k=0;k<nc;k++)K+=cones[k].nmem;
+    double pobj=0,dobj=0;
+    for(int j=0;j<n;j++)pobj+=c[j]*x[j];
+    for(int i=0;i<p;i++)dobj-=d[i]*y[i];
+    for(int i=0;i<K;i++)dobj-=h[i]*lam[i];
+    double pgap=pobj-dobj, scale=1+fmax(fabs(pobj),fabs(dobj));
+    double before=qd_complementarity(E,G,d,h,x,y,lam,p,K,orthant,pgap,eq,slack);
+    if(before<=tg*scale)return 1;
+    unsigned char *kind=calloc((size_t)n,1);
+    if(!kind)return 0;
+    memcpy(trial,x,(size_t)n*sizeof(*trial));
+    int snapped=0;
+    for(int i=0;i<orthant;i++) {
+        int start=G->rp[i];
+        if(G->rp[i+1]!=start+1||lam[i]<=1e-7)continue;
+        int j=G->ri[start];
+        if(c[j]!=0||fabs(slack[i]+h[i])>tf*(1+fabs(h[i])))continue;
+        if(kind[j]){free(kind);return 0;}
+        trial[j]=-h[i]/G->rv[start];
+        kind[j]=1;
+        snapped++;
+    }
+    if(!snapped){free(kind);return 0;}
+    /* A copy may appear in several cone rows, as the two heads of a
+     * rotated cone do, but must occur in only one equality. */
+    for(int j=0;j<n;j++) {
+        int at=E->cp[j];
+        if(kind[j]||c[j]!=0||E->cp[j+1]!=at+1||G->cp[j]==G->cp[j+1])continue;
+        int cone_only=1;
+        for(int k=G->cp[j];k<G->cp[j+1];k++)if(G->ci[k]<orthant)cone_only=0;
+        if(cone_only)kind[j]=2;
+    }
+    for(int i=0;i<p;i++) {
+        int col=-1;
+        double coef=0,sum=0;
+        for(int at=E->rp[i];at<E->rp[i+1];at++) {
+            int j=E->ri[at];
+            if(kind[j]==2) {
+                if(col>=0){col=-1;break;}
+                col=j;coef=E->rv[at];
+            } else sum+=E->rv[at]*trial[j];
+        }
+        if(col>=0)trial[col]=(d[i]-sum)/coef;
+    }
+    double after=qd_complementarity(E,G,d,h,trial,y,lam,p,K,orthant,pgap,eq,slack);
+    int ok=isfinite(after)&&after<before&&after<=tg*scale;
+    for(int i=0;i<p&&ok;i++)ok=isfinite(eq[i])&&fabs(eq[i]-d[i])<=tf*(1+fabs(d[i]));
+    for(int k=0,off=0;k<nc&&ok;off+=cones[k++].nmem) {
+        int dim=cones[k].nmem;
+        if(cones[k].type==0) {
+            for(int i=off;i<off+dim&&ok;i++)
+                ok=isfinite(slack[i])&&slack[i]+h[i]>=-tf*(1+fabs(h[i]));
+        } else {
+            double radius=0;
+            for(int i=1;i<dim;i++)radius=hypot(radius,slack[off+i]+h[off+i]);
+            double head=slack[off]+h[off];
+            ok=isfinite(radius)&&isfinite(head)&&radius-head<=tf*(1+fmax(radius,fabs(head)));
+        }
+    }
+    if(ok)memcpy(x,trial,(size_t)n*sizeof(*x));
+    if(getenv("GMB_DBG_NT"))fprintf(stderr,"socp QD active polish snapped=%d comp %.8g -> %.8g accepted=%d\n",
+                                  snapped,before/scale,after/scale,ok);
+    free(kind);
+    return ok;
+}
+
+/* Project an affine starting point with an identity cone metric, then
+ * move the two cone vectors into the interior. Reuse the symbolic factors. */
+static int socp_qd_start(SocpKkt *qd, int n, int p, int K, const double *d,
+                         const double *c, const SpMat *G, const double *h,
+                         int nc, const SocpCone *cones, const size_t *offset, double *blocks,
+                         double *rhs, double *x, double *y, double *s, double *lam,
+                         double *trial_x, double *trial_s) {
+    for (int k = 0; k < nc; k++) {
+        int dim = cones[k].nmem, diagonal = cones[k].type == 0;
+        double *block = blocks+offset[k];
+        for (size_t i = 0; i < offset[k+1]-offset[k]; i++) block[i] = 0.0;
+        for (int i = 0; i < dim; i++) block[diagonal||dim>NT_MAXK?i:i*(dim+1)] = 1.0;
+    }
+    if (socp_kkt_update_packed(qd,blocks,offset)) return 0;
+    memset(rhs,0,(size_t)n*sizeof(*rhs));
+    memcpy(rhs+n,d,(size_t)p*sizeof(*rhs));
+    memcpy(rhs+n+p,h,(size_t)K*sizeof(*rhs));
+    if (socp_kkt_solve(qd,rhs)) return 0;
+    memcpy(trial_x,rhs,(size_t)n*sizeof(*rhs));
+    sp_row(G,trial_x,trial_s,K);
+    for (int i = 0; i < K; i++) trial_s[i] += h[i];
+    for (int i = 0; i < n; i++) rhs[i] = -c[i];
+    memset(rhs+n,0,(size_t)(p+K)*sizeof(*rhs));
+    if (socp_kkt_solve(qd,rhs)) return 0;
+
+    for (int k = 0, off = 0; k < nc; off += cones[k++].nmem) {
+        int dim = cones[k].nmem;
+        for (int side = 0; side < 2; side++) {
+            double *v = (side ? rhs+n+p : trial_s)+off;
+            if (cones[k].type == 0) {
+                for (int i = 0; i < dim; i++) v[i] = fmax(v[i],0.1);
+            } else {
+                double norm = 0.0;
+                for (int i = 1; i < dim; i++) norm = hypot(norm,v[i]);
+                v[0] = fmax(v[0],norm+0.1);
+            }
+        }
+    }
+    memcpy(x,trial_x,(size_t)n*sizeof(*x));
+    memcpy(y,rhs+n,(size_t)p*sizeof(*y));
+    memcpy(s,trial_s,(size_t)K*sizeof(*s));
+    memcpy(lam,rhs+n+p,(size_t)K*sizeof(*lam));
+    return 1;
+}
+
 static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,const double *c,
                       int ncones,const SocpCone *cones,const double *G,const double *h,
                       double tol_gap,double tol_feas,int max_iter,double *x,double *y,double *lam,
@@ -1389,6 +1860,7 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
     int *wst=(int*)calloc((size_t)(n>0?n:1),sizeof(int)); int *wtouch=(int*)malloc((size_t)(n>0?n:1)*sizeof(int));
     /* NT (Nesterov-Todd) scratch: per-cone Q(w)^{-1} blocks, s^{-1}, scaling
      * point, Z = H^{-1}E', dense solve buffers, plus a triplet list for S. */
+    const int large_qd = allow_qd == 2;
     /* Q(w)^{-1} of an R_+ block is diagonal, so it keeps only its kk diagonal
      * entries; a SOC block is kk x kk.  A K x maxk array stored every R_+
      * block densely: the tangent cuts of primal_conicopt.c live in one R_+
@@ -1397,7 +1869,8 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
      * of peak RSS, attempts.md F85). */
     size_t *qoff=(size_t*)malloc((size_t)(ncones+1)*sizeof(size_t));
     if(qoff){qoff[0]=0;for(int k=0;k<ncones;k++){size_t kk=(size_t)cones[k].nmem;
-        qoff[k+1]=qoff[k]+(cones[k].type==0?kk:kk*kk);}}
+        size_t size=cones[k].type==0 ? kk : large_qd&&kk>NT_MAXK ? 3*kk : kk*kk;
+        qoff[k+1]=qoff[k]+size;}}
     double *Qwi=qoff?(double*)malloc((qoff[ncones]>0?qoff[ncones]:1)*sizeof(double)):NULL;
     double *sinv=(double*)malloc((size_t)(K>0?K:1)*sizeof(double));
     double *correction=(double*)malloc((size_t)(K>0?K:1)*sizeof(double));
@@ -1417,12 +1890,12 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
     int *Hperm=NULL,*Hpat=NULL; int Hpatn=-1;
     SocpKkt *qd=NULL;
     double *Qw=NULL;
-    int qd_enabled=allow_qd&&getenv("GMB_SOCP_LDL")!=NULL;
+    int qd_enabled=large_qd || (allow_qd&&getenv("GMB_SOCP_LDL")!=NULL);
     if(!memok){status=OPT_MEMORY;goto done;}
     for(int k=0;k<ncones;k++)
-        if(cones[k].type!=0&&cones[k].nmem>NT_MAXK) qd_enabled=0;
+        if(!large_qd&&cones[k].type!=0&&cones[k].nmem>NT_MAXK) qd_enabled=0;
     if(qd_enabled){
-        qd=socp_kkt_create_sp(n,p,&SE,ncones,cones,&SG);
+        qd=socp_kkt_create_sp(n,p,&SE,ncones,cones,&SG,large_qd);
         if(qd) Qw=malloc((qoff[ncones]>0?qoff[ncones]:1)*sizeof(*Qw));
         if(!qd||!Qw) qd_enabled=0; /* existing engine remains available */
     }
@@ -1481,6 +1954,17 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
             else memset(xs,0,(size_t)n*sizeof(*xs));
         }
     }
+    if (large_qd && qd_enabled) {
+        int started = socp_qd_start(qd,n,p,K,d,c,&SG,h,ncones,cones,qoff,Qw,
+                                    rhs,xs,ys,s,lm,dxa,rg);
+        if(getenv("GMB_DBG_NT")) fprintf(stderr,"socp QD start: %d\n",started);
+    }
+    int barrier_terms = K;
+    if (large_qd && qd_enabled) {
+        barrier_terms = 0;
+        for (int k = 0; k < ncones; k++)
+            barrier_terms += cones[k].type == 0 ? cones[k].nmem : 1;
+    }
     int no_progress=0, blocked=0, recoveries=0;
     for(int it=0;it<max_iter;it++){
         if (!socp_take_iteration(budget)) break;
@@ -1490,7 +1974,7 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
         for(int j=0;j<n;j++)rd[j]=c[j];
         sp_colT(&SE,ys,t1,n);for(int j=0;j<n;j++)rd[j]+=t1[j];
         sp_colT(&SG,lm,t1,n);for(int j=0;j<n;j++)rd[j]-=t1[j];
-        double mu=0;for(int k=0;k<K;k++)mu+=s[k]*lm[k];mu/=(double)(K>0?K:1);
+        double mu=0;for(int k=0;k<K;k++)mu+=s[k]*lm[k];mu/=(double)(barrier_terms>0?barrier_terms:1);
         {int o=0;for(int k=0;k<ncones;k++){if(cones[k].type==0)for(int i=0;i<cones[k].nmem;i++)Asc[o+i]=s[o+i]*lm[o+i];
             else arrow_mul(&s[o],&lm[o],cones[k].nmem,&Asc[o]);
             o+=cones[k].nmem;}}
@@ -1501,9 +1985,19 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
         double dobj=0;for(int i=0;i<p;i++)dobj-=d[i]*ys[i];for(int k=0;k<K;k++)dobj-=h[k]*lm[k];
         double feas_p=maxabs(rp,p)/dnorm;if(K){double a=maxabs(rg,K)/hnorm;if(a>feas_p)feas_p=a;}
         double feas_d=maxabs(rd,n)/cnorm;double gap=fabs(pobj-dobj)/(1.0+fabs(pobj));
-        if(getenv("GMB_DBG")&&(it%10==0||feas_p<=tol_feas))
+        if(getenv("GMB_DBG")&&(large_qd||it%10==0||feas_p<=tol_feas))
             fprintf(stderr,"socp_sp it=%d feas_p=%.3g feas_d=%.3g gap=%.3g mu=%.3g\n",it,feas_p,feas_d,gap,mu);
-        if(feas_p<=tol_feas&&feas_d<=tol_feas&&gap<=tol_gap){status=OPT_OK;break;}
+        if(feas_p<=tol_feas&&feas_d<=tol_feas&&gap<=tol_gap) {
+            /* A gap alone can hide cancellation between the two
+             * complementary products. Keep iterating if the isolated
+             * postsolve scratch point cannot meet the same tolerance. */
+            if(!large_qd || !qd_enabled ||
+               qd_polish_active(&SE,&SG,n,p,d,h,c,ncones,cones,xs,ys,lm,
+                                tol_feas,tol_gap,dxa,dya,dsa)) {
+                status=OPT_OK;
+                break;
+            }
+        }
         if (!qd_enabled && it > 0 && p > 0 && feas_p <= tol_feas &&
             feas_d <= 8.0 * tol_feas && gap <= tol_gap &&
             socp_restore_dual(&SE, &SG, cones, off, ncones, n, p, K, c, d, h,
@@ -1526,10 +2020,14 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
                     for(int i=0;i<kk;i++){
                         if(!(s[o+i]>1e-300)||!(lm[o+i]>1e-300)){ok=0;break;}
                         block[i]=s[o+i]/lm[o+i];sinv[o+i]=1.0/s[o+i];
+                        if(large_qd) wnt[o+i]=sqrt(block[i]);
                     }
                 } else {
-                    if(nt_setup(s+o,lm+o,kk,wnt+o,NULL,sinv+o)){ok=0;break;}
-                    nt_Qmat(wnt+o,kk,block);
+                    if(large_qd) ok=nt_qd_metric(s+o,lm+o,kk,wnt+o,block,sinv+o)==0;
+                    else {
+                        ok=nt_setup(s+o,lm+o,kk,wnt+o,NULL,sinv+o)==0;
+                        if(ok) nt_Qmat(wnt+o,kk,block);
+                    }
                 }
                 if(!ok) break;
                 for(size_t i=0;i<qoff[k+1]-qoff[k];i++)if(!isfinite(block[i]))ok=0;
@@ -1537,7 +2035,9 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
                 o+=kk;
             }
             if(ok)use_qd=socp_kkt_update_packed(qd,Qw,qoff)==0;
+            if(!use_qd && getenv("GMB_DBG_NT")) fprintf(stderr,"socp QD %s refused iteration %d\n",ok?"factor":"metric",it);
         }
+        if(large_qd&&qd_enabled&&!use_qd){status=OPT_SINGULAR;goto done;}
         if(use_nt&&!use_qd&&p>0&&!Znt){
             if(n>0 && (size_t)p<=SIZE_MAX/sizeof(*Znt)/(size_t)n)
                 Znt=malloc((size_t)n*p*sizeof(*Znt));
@@ -1715,33 +2215,53 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
         dctx.b1=nb1; dctx.b2=nb2; dctx.tmp=t1; dctx.rhs=rhs;
         /* affine predictor */
         if(conic_dir(&dctx,0.0,mu,lm,rg,rd,rp,Asc,Alr,dxa,dya,dsa,dlma)){
-            if(use_qd){qd_enabled=0;it--;continue;}
+            if(use_qd){if(large_qd){status=OPT_SINGULAR;goto done;}qd_enabled=0;it--;continue;}
             if(Hchol)spchol_free(Hchol);
             if(Schol)spchol_free(Schol);
             if(f)splu_free(f);
             free(Mp);free(Mi);free(Mv);status=OPT_SINGULAR;goto done;
         }
-        double ap=1,ad=1;{int o=0;for(int k=0;k<ncones;k++){double a=socp_step_len(&s[o],&dsa[o],cones[k].type,cones[k].nmem);if(a<ap)ap=a;
-            a=socp_step_len(&lm[o],&dlma[o],cones[k].type,cones[k].nmem);if(a<ad)ad=a;o+=cones[k].nmem;}}
+        double ap=1,ad=1;{int o=0;for(int k=0;k<ncones;k++){double a=(use_qd&&large_qd?nt_step_stable:socp_step_len)(&s[o],&dsa[o],cones[k].type,cones[k].nmem);if(a<ap)ap=a;
+            a=(use_qd&&large_qd?nt_step_stable:socp_step_len)(&lm[o],&dlma[o],cones[k].type,cones[k].nmem);if(a<ad)ad=a;o+=cones[k].nmem;}}
+        if(use_qd&&large_qd) ap=ad=fmin(ap,ad);
         double mu_aff=0;{int o=0;for(int k=0;k<ncones;k++){for(int i=0;i<cones[k].nmem;i++)mu_aff+=(s[o+i]+ap*dsa[o+i])*(lm[o+i]+ad*dlma[o+i]);o+=cones[k].nmem;}}
-        mu_aff/=(double)(K>0?K:1);
-        double sigma=(mu>0)?(mu_aff/mu):0;sigma=sigma*sigma*sigma;if(!(sigma>1e-8))sigma=1e-8;if(sigma>1)sigma=1;
+        mu_aff/=(double)(barrier_terms>0?barrier_terms:1);
+        double sigma=use_qd&&large_qd ? 1-ap : mu>0?mu_aff/mu:0;
+        sigma=sigma*sigma*sigma;if(!(sigma>1e-8))sigma=1e-8;if(sigma>1)sigma=1;
+        if(use_qd&&large_qd)sigma=fmin(0.5,fmax(0.3,sigma));
         /* corrector: same factors, only the cone rhs changes (sigma > 0) */
-        /* The experimental QD engine retains its centering-only corrector:
-         * the balanced second-order step can stagnate there without FMA
-         * (T72 at tol=1e-10). Enable it only for the production NT/LU engines. */
-        {int o=0,ok=!use_qd;
+        /* Small-block QD retains its centering-only corrector. The balanced
+         * second-order step can stagnate there without FMA (T72 at 1e-10). */
+        {int o=0,ok=(!use_qd||large_qd);
          for(int k=0;k<ncones&&ok;k++){
             int kk=cones[k].nmem;
-            if(use_nt) ok=socp_nt_corrector(cones[k].type,kk,wnt+o,s+o,lm+o,dsa+o,dlma+o,correction+o)==0;
+            if(use_qd && cones[k].type!=0 && kk>NT_MAXK) {
+                ok=nt_corrector_wide(wnt+o,lm+o,kk,dsa+o,dlma+o,correction+o)==0;
+            }
+            else if(use_nt) ok=socp_nt_corrector(cones[k].type,kk,wnt+o,s+o,lm+o,dsa+o,dlma+o,correction+o)==0;
             else if(cones[k].type==0)
                 for(int i=0;i<kk;i++)correction[o+i]=-dsa[o+i]*dlma[o+i];
             else {arrow_mul(dsa+o,dlma+o,kk,correction+o);for(int i=0;i<kk;i++)correction[o+i]=-correction[o+i];}
             o+=kk;
          }
          if(ok)dctx.correction=correction;}
-        if(conic_dir(&dctx,sigma,mu,lm,rg,rd,rp,Asc,Alr,dx,dy,ds,dlm)){
-            if(use_qd){qd_enabled=0;it--;continue;}
+        int cfail=conic_dir(&dctx,sigma,mu,lm,rg,rd,rp,Asc,Alr,dx,dy,ds,dlm);
+        if(cfail&&use_qd&&large_qd){
+            /* F422: a rejected corrector solve is not fatal: retry the same factor with the centering-only
+             * right-hand side, then fall back to the predictor direction already accepted. */
+            if(getenv("GMB_DBG_NT"))fprintf(stderr,"socp QD it=%d corrector rejected: retry without second-order term\n",it);
+            dctx.correction=NULL;
+            cfail=conic_dir(&dctx,sigma,mu,lm,rg,rd,rp,Asc,Alr,dx,dy,ds,dlm);
+            if(cfail){
+                if(getenv("GMB_DBG_NT"))fprintf(stderr,"socp QD it=%d centering rejected: predictor direction\n",it);
+                for(int j=0;j<n;j++)dx[j]=dxa[j];
+                for(int i=0;i<p;i++)dy[i]=dya[i];
+                for(int k2=0;k2<K;k2++){ds[k2]=dsa[k2];dlm[k2]=dlma[k2];}
+                cfail=0;
+            }
+        }
+        if(cfail){
+            if(use_qd){if(large_qd){status=OPT_SINGULAR;goto done;}qd_enabled=0;it--;continue;}
             if(Hchol)spchol_free(Hchol);
             if(Schol)spchol_free(Schol);
             if(f)splu_free(f);
@@ -1750,8 +2270,8 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
         if(Schol){spchol_free(Schol);Schol=NULL;}
         if(f){splu_free(f);f=NULL;}
         free(Mp);free(Mi);free(Mv); Mp=Mi=NULL;Mv=NULL;
-        double apm=1,adm=1;{int o=0;for(int k=0;k<ncones;k++){double a=socp_step_len(&s[o],&ds[o],cones[k].type,cones[k].nmem);if(a<apm)apm=a;
-            a=socp_step_len(&lm[o],&dlm[o],cones[k].type,cones[k].nmem);if(a<adm)adm=a;o+=cones[k].nmem;}}
+        double apm=1,adm=1;{int o=0;for(int k=0;k<ncones;k++){double a=(use_qd&&large_qd?nt_step_stable:socp_step_len)(&s[o],&ds[o],cones[k].type,cones[k].nmem);if(a<apm)apm=a;
+            a=(use_qd&&large_qd?nt_step_stable:socp_step_len)(&lm[o],&dlm[o],cones[k].type,cones[k].nmem);if(a<adm)adm=a;o+=cones[k].nmem;}}
         /* Boundary recovery.  Once mu is ~1e-17 a cone block can sit on its
          * boundary to within rounding (det = v0^2 - |v|^2 below the error of
          * computing it), and then no direction -- not even pure centering --
@@ -1785,11 +2305,51 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
             for(int j=0;j<n;j++)dx[j]=dxa[j];
             for(int i=0;i<p;i++)dy[i]=dya[i];
             for(int k2=0;k2<K;k2++){ds[k2]=dsa[k2];dlm[k2]=dlma[k2];}}
+        if(use_qd&&large_qd) {
+            apf=adf=0.99*fmin(apf,adf)/tau;
+            apf=nt_inside_step(ncones,cones,s,ds,apf);
+            adf=nt_inside_step(ncones,cones,lm,dlm,adf);
+            apf=adf=fmin(apf,adf);
+            {const double rho=0.2;
+             if(rho>0&&apf>0&&barrier_terms>0){
+                double b=0,c=0,be=0,ce=0,T=(double)barrier_terms;
+                for(int k2=0;k2<K;k2++){
+                    qd_accumulate(&b,&be,s[k2],dlm[k2]);qd_accumulate(&b,&be,ds[k2],lm[k2]);
+                    qd_accumulate(&c,&ce,ds[k2],dlm[k2]);}
+                b=(b+be)/T;c=(c+ce)/T;
+                double a1=apf,mt=mu+a1*b+a1*a1*c;
+                if(mt<rho*mu){
+                    /* largest alpha in (0,a1] with mu+alpha*b+alpha^2*c >= rho*mu: bisect on the quadratic */
+                    double lo=0,hi=a1;
+                    for(int bi=0;bi<60;bi++){double m=0.5*(lo+hi),v=mu+m*b+m*m*c;if(v>=rho*mu)lo=m;else hi=m;}
+                    apf=adf=lo;}}}
+        }
         if(apf<=1e-13&&adf<=1e-13){if(++no_progress>5)break;}else no_progress=0;
         for(int j=0;j<n;j++)xs[j]+=apf*dx[j];
         for(int i=0;i<p;i++)ys[i]+=adf*dy[i];
         for(int k2=0;k2<K;k2++){s[k2]+=apf*ds[k2];lm[k2]+=adf*dlm[k2];}
+        /* Keep the factored cone metrics away from the rounding floor.
+         * The shifts are applied to the independent slack/dual vectors;
+         * their residuals must still pass the original stopping tests. */
+        if(use_qd&&large_qd&&feas_d<=1e-9) {
+            int offset=0;
+            for(int k=0;k<ncones;k++) {
+                int dim=cones[k].nmem;
+                if(cones[k].type!=0)for(int side=0;side<2;side++) {
+                    double margin=dim>1000 ? (side?1e-13:1e-11) : (side?0:5e-9);
+                    double *v=(side?lm:s)+offset;
+                    if(margin>0&&v[0]>0&&nt_det_stable(v,dim)<margin*v[0]*v[0]) {
+                        double norm2=0,spill2=0;
+                        for(int i=1;i<dim;i++)qd_accumulate(&norm2,&spill2,v[i],v[i]);
+                        double head=sqrt(norm2+spill2)/sqrt(1.0-margin);
+                        if(head>v[0])v[0]=head;
+                    }
+                }
+                offset+=dim;
+            }
+        }
     }
+
     if(status==OPT_OK){for(int j=0;j<n;j++)x[j]=xs[j];for(int i=0;i<p;i++)y[i]=ys[i];for(int k=0;k<K;k++)lam[k]=lm[k];}
 done:
     socp_kkt_free(qd);free(Qw);

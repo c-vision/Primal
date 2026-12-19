@@ -221,6 +221,8 @@ typedef struct SpQd SpQd;
 SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign);
 /* Large sparse QP variant with quotient-graph ordering and vectorizable updates. */
 SpQd *spqd_analyze_large(int n, const int *Ap, const int *Ai, const int *sign);
+/* Preserve trailing border columns while ordering the sparse core. */
+SpQd *spqd_analyze_tail(int n, int tail, const int *Ap, const int *Ai, const int *sign);
 int spqd_factor(SpQd *F, const double *Ax, double regularization);
 /* Numeric refactorization of an already regularized SPD matrix. */
 int spqd_factor_unscaled(SpQd *F, const double *Ax);

@@ -431,22 +431,19 @@ bottleneck in the sparse LU factorization. Clarabel setup times and peak
 memory for both solvers are in the [full results](BENCHMARKS.md#pilota-large-socp-mittelmann).
 [Reproduce the pilot](docs/mittelmann.md#large-socp)
 
-A follow-up at `1e-8` tested a symmetric augmented KKT on
-`chainsing-50000-3` and `chainsing-50000-2`. Peak RSS was
-2.12 GiB and 0.86 GiB respectively. Both trials reached the 60 s
-deadline after a Newton direction failed its residual check.
-[Augmented KKT results](BENCHMARKS.md#kkt-simmetrico-aumentato-su-chainsing)
+The **2026-12-19** wide-cone run uses Primal's experimental sparse
+augmented KKT, enabled with `--wide-kkt`. Both chainsing instances pass
+the independent check on the original CBF at `1e-8` within 60 s of wall
+time and 8 GiB per process.
 
-A subsequent prototype used a rank-two expansion for the wide cones,
-Krylov refinement of the Newton directions to `1e-11`, a floor on the
-step-size parameter and a small floor on the margin of the three-coordinate
-cones. On `chainsing-50000-3` it reaches a verified optimum at `1e-8`
-on the original CBF in 12.3 s and 0.63 GiB (relative gap `9.60e-9`);
-Clarabel 0.11.1 ends that instance at `AlmostSolved` with a KKT error of
-`7.21e-8`. `chainsing-50000-2` reaches a gap of `4e-8` at the 60 s limit and remains
-open. The prototype is a local experiment and is not part of the repository.
-[Newton refinement results](BENCHMARKS.md#raffinamento-di-newton-su-chainsing) ·
-[Direction accuracy and margin floor](BENCHMARKS.md#precisione-della-direzione-e-pavimento-di-margine-su-chainsing)
+| Instance | Primal solve (s) | Primal wall (s) | Primal RSS (GiB) | Max Primal KKT error | Clarabel solve (s) | Clarabel verification |
+|---|---:|---:|---:|---:|---:|---|
+| chainsing-50000-3 | 17.309 | 18.067 | 0.70 | `7.54e-09` | 2.607 | AlmostSolved, KKT `7.21e-08` |
+| chainsing-50000-2 | 44.167 | 45.400 | 0.87 | `9.98e-09` | 4.110 | verified optimum |
+
+One run per solver and instance, with one thread and the same resource limits.
+[Full results](BENCHMARKS.md#kkt-aumentato-con-correzione-diretta) ·
+[Reproduce the run](docs/mittelmann.md#wide-cone-augmented-kkt)
 
 ### Public instance sets
 

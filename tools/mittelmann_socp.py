@@ -33,12 +33,16 @@ def main():
     parser.add_argument("--wall-limit", type=float, default=90)
     parser.add_argument("--memory-limit-mib", type=int, default=8192)
     parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--wide-kkt", action="store_true",
+                        help="Opt in to Primal's sparse augmented KKT for wide cones")
     opt = parser.parse_args()
     if (min(opt.runs, opt.memory_limit_mib) < 1 or
             not all(math.isfinite(v) and v > 0 for v in (opt.tol, opt.limit, opt.wall_limit))):
         parser.error("Tolerances and resource limits must be positive and finite")
     if "primal" in opt.solvers and (not opt.library or not opt.library.is_file()):
         parser.error("Supply the built PRIMAL shared library via --library")
+    if opt.wide_kkt and "primal" not in opt.solvers:
+        parser.error("--wide-kkt requires Primal")
     resident_memory_reader()
     selected = json.loads(MANIFEST.read_text())["instances"]
     if opt.cases:
@@ -66,6 +70,8 @@ def main():
         tolerance=opt.tol, limit=opt.limit, wall_limit=opt.wall_limit,
         memory_limit_mib=opt.memory_limit_mib, runs=opt.runs, threads=1,
     )
+    if opt.wide_kkt:
+        config["primal_wide_kkt"] = True
     config_path = opt.out/"run.json"
     if config_path.is_file() and json.loads(config_path.read_text()) != config:
         parser.error("The output directory belongs to another run. Choose a new --out")
@@ -98,7 +104,8 @@ def main():
                            "--limit", str(opt.limit)]
                     if solver == "primal":
                         cmd.extend(("--library", str(library)))
-                    result = run_supervised(cmd, base, opt.wall_limit, opt.memory_limit_mib)
+                    extra_env = {"GMB_SOCP_LDL_WIDE": "1"} if opt.wide_kkt and solver == "primal" else None
+                    result = run_supervised(cmd, base, opt.wall_limit, opt.memory_limit_mib, extra_env)
                     last_phase = None
                     for line in base.with_suffix(".stderr").read_text(errors="replace").splitlines():
                         if line.startswith("phase: "):
