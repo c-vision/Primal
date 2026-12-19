@@ -52,24 +52,26 @@ matching objectives and the same winner across three alternating runs.
 
 ### Wide-cone augmented KKT
 
-Pass `--wide-kkt` to enable Primal's experimental wide-cone path. It
-tries the fixed-axis rotated epigraph reduction before the sparse
-augmented KKT. The runner sets `GMB_SOCP_LDL_WIDE=1` for the Primal
-worker. The same model validation and independent KKT checks apply.
+Pass `--wide-kkt` to enable Primal's fixed-axis rotated epigraph reduction
+and experimental sparse augmented KKT. The reduction is available for
+any cone width. The runner sets `GMB_SOCP_LDL_WIDE=1` for the Primal worker.
+The same model validation and independent KKT checks apply.
 
 ```sh
 python tools/mittelmann_socp.py --download --wide-kkt \
-  --cases chainsing-50000-2 chainsing-50000-3 --solvers primal clarabel --runs 3 \
+  --cases chainsing-50000-1 chainsing-50000-2 chainsing-50000-3 \
+  --solvers primal clarabel --runs 3 \
   --library out/mittelmann/socp-build/libprimal.dylib \
   --build 'Apple clang -std=c99 -O2 -Wall -Wextra -Werror -pedantic' \
   --tol 1e-8 --limit 60 --wall-limit 60 --memory-limit-mib 8192 \
   --out out/mittelmann/large-socp/epigraph
 ```
 
-The route applies to sparse systems with at least 100,000 KKT rows,
-1,000 equality rows and a Lorentz block wider than 32 coordinates.
-The runner checks the primal and dual vectors in the original CBF
-coordinates after either solver route.
+If reduction fails, the bordered KKT applies to sparse systems with
+at least 100,000 KKT rows, 1,000 equality rows and a Lorentz block wider
+than 32 coordinates. Other sparse systems use the existing sparse
+interior-point method. The runner checks the primal and dual vectors in
+the original CBF coordinates after each solve.
 [Wide-cone results](../BENCHMARKS.md#riduzione-degli-epigrafi-ruotati)
 
 ## QP pilot

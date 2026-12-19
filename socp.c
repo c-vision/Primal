@@ -2063,7 +2063,8 @@ int socp_reduce_epigraphs(int n,int p,const SocpCsr *E,const double *d,const dou
                                  double tg,double tf,int maxit,double *x,double *y,double *lm,
                                  SocpBudget *budget) {
     if (n < 1 || p < 1 || nc < 2 || maxit < 2 || cones[0].type != 0 ||
-        cones[0].nmem < 0 || cones[0].nmem > G->rows) return 0;
+        cones[0].nmem < 0 || cones[0].nmem > G->rows ||
+        p != G->rows-cones[0].nmem) return 0;
     SpMat es = {0}, gs = {0};
     EpigraphModel m = {.E=&es,.G=&gs,.d=d,.h=h,.c=c,.n=n,.p=p,.K=G->rows,
                        .orthant=cones[0].nmem,.blocks=nc-1,.tolerance=tf};
@@ -2105,14 +2106,17 @@ int socp_solve_sparse_csr_budget(int n,int p,const SocpCsr *E,const double *d,co
                       double tol_gap,double tol_feas,int max_iter,double *x,double *y,double *lam,
                       int allow_qd, SocpBudget *budget) {
     if(!E||!G)return OPT_MAXITER;
+    int experimental = allow_qd && getenv("GMB_SOCP_LDL_WIDE") != NULL;
+    /* Fixed-axis epigraphs can be eliminated regardless of cone width.
+     * Only the bordered KKT needs a large Lorentz block. */
+    if(experimental && socp_reduce_epigraphs(n,p,E,d,c,ncones,cones,G,h,
+                                            tol_gap,tol_feas,max_iter,x,y,lam,budget)) return OPT_OK;
     int wide=0;
-    if(allow_qd && getenv("GMB_SOCP_LDL_WIDE") && p>=1000 && (size_t)n+p+G->rows>=100000) {
+    if(experimental && p>=1000 && (size_t)n+p+G->rows>=100000) {
         for(int k=0;k<ncones;k++) if(cones[k].type!=0 && cones[k].nmem>NT_MAXK) wide++;
     }
     if(!wide)return socp_solve_sparse_impl(n,p,NULL,d,c,ncones,cones,NULL,h,
                                   tol_gap,tol_feas,max_iter,x,y,lam,allow_qd,E,G,budget);
-    if(socp_reduce_epigraphs(n,p,E,d,c,ncones,cones,G,h,tol_gap,tol_feas,
-                             max_iter,x,y,lam,budget)) return OPT_OK;
     SocpCsr scaled=*G;
     const int nnz=G->ptr[G->rows];
     scaled.val=malloc((size_t)nnz*sizeof(*scaled.val));

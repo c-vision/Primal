@@ -309,22 +309,30 @@ I tempi sono mediane e le colonne RSS, residui, complementarità e gap
 sono i massimi delle tre prove. Il verificatore indipendente misura
 tutti gli errori sul CBF originale a `1e-8`.
 
-Entrambe le istanze si riducono a 50.000 variabili con bound, 49.998
+Le tre istanze si riducono a 50.000 variabili con bound, 49.998
 termini quadratici e 49.998 termini di quarto grado. Primal riconosce
 gli epigrafi con asse fisso e le rispettive uguaglianze affini, risolve
 il problema con Newton proiettato e ricostruisce il certificato
-primale-duale. Se la struttura o la verifica rifiuta il candidato,
-il percorso usa il KKT aumentato sparso.
+primale-duale. La riduzione si applica anche a `-1`, i cui 149.994 coni
+ruotati hanno tutti dimensione tre. Se struttura o verifica rifiutano
+il candidato, il solver continua con il metodo del punto interno sparso.
 
 | Istanza | Solver | Prove verificate | Solve (s) | Parete (s) | RSS (GiB) | Obiettivo | Residuo primale | Residuo duale | Complementarità | Gap relativo |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| chainsing-50000-3 | Primal | 3/3 | 0.068 | 0.844 | 0.32 | `1513.4129932394` | `0.00e+00` | `1.18e-19` | `2.32e-12` | `2.34e-12` |
-| chainsing-50000-3 | Clarabel | 0/3 | 2.765 | 3.413 | 0.61 | `1513.4128558125` | `4.91e-09` | `1.03e-13` | `7.21e-08` | `4.72e-09` |
-| chainsing-50000-2 | Primal | 3/3 | 0.082 | 1.261 | 0.42 | `1513.4129932380` | `4.67e-14` | `4.67e-14` | `5.24e-13` | `5.33e-13` |
-| chainsing-50000-2 | Clarabel | 3/3 | 4.297 | 5.157 | 0.81 | `1513.4129214924` | `1.21e-09` | `1.66e-13` | `8.38e-09` | `1.13e-09` |
+| chainsing-50000-1 | Primal | 3/3 | 0.088 | 1.632 | 0.50 | `1513.4129932376` | `4.10e-17` | `1.80e-16` | `6.76e-15` | `3.30e-15` |
+| chainsing-50000-1 | Clarabel | 3/3 | 1.642 | 2.649 | 1.02 | `1513.4129940622` | `3.38e-11` | `3.30e-11` | `3.85e-09` | `1.80e-09` |
+| chainsing-50000-2 | Primal | 3/3 | 0.069 | 1.222 | 0.42 | `1513.4129932380` | `4.67e-14` | `4.67e-14` | `5.24e-13` | `5.33e-13` |
+| chainsing-50000-2 | Clarabel | 3/3 | 4.259 | 5.083 | 0.81 | `1513.4129214924` | `1.21e-09` | `1.66e-13` | `8.38e-09` | `1.13e-09` |
+| chainsing-50000-3 | Primal | 3/3 | 0.052 | 0.811 | 0.32 | `1513.4129932394` | `0.00e+00` | `1.18e-19` | `2.32e-12` | `2.34e-12` |
+| chainsing-50000-3 | Clarabel | 0/3 | 2.621 | 3.240 | 0.61 | `1513.4128558125` | `4.91e-09` | `1.03e-13` | `7.21e-08` | `4.72e-09` |
 
-Su `-2` entrambi i solver passano i controlli indipendenti. La
-distanza relativa fra gli obiettivi pubblicati è `4.74e-08`.
+Su `-1` entrambi i solver verificano tutte le prove e la differenza
+relativa degli obiettivi è `5.44e-10`. Il rapporto dei tempi
+Clarabel/Primal è 18,7 per il solve e 1,62 in parete. L'errore
+relativo tra l'obiettivo ricalcolato e quello riportato da Primal
+è `1.17e-12`.
+Su `-2` entrambi passano i controlli indipendenti, con distanza
+relativa `4.74e-08` fra gli obiettivi pubblicati.
 Su `-3` Clarabel restituisce `AlmostSolved` e il verificatore
 respinge tutti e tre i punti per complementarità. Il tempo di solve
 di Primal copre `PRIMAL_optimize`; quello di Clarabel esclude la

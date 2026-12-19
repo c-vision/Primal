@@ -24831,7 +24831,8 @@ static void test_t368(void) {
     SocpCsr E = {P,N,ep,ei,ev}, G = {K,N,gp,gi,gv};
     SocpCone cones[] = {{0,4,NULL},{1,5,NULL},{1,3,NULL}};
     double x[N] = {0}, y[P] = {0}, lambda[K] = {0};
-    int ok = socp_reduce_epigraphs(N,P,&E,d,c,3,cones,&G,h,1e-8,1e-8,30,x,y,lambda,NULL);
+    SocpBudget direct = {.deadline = -1, .remaining = 30};
+    int ok = socp_reduce_epigraphs(N,P,&E,d,c,3,cones,&G,h,1e-8,1e-8,30,x,y,lambda,&direct);
     check(ok, "recognized one nested and two direct affine terms");
     close_enough_tol(x[0],.5,1e-8,"interior master optimum");
     close_enough_tol(x[1],1,1e-8,"active upper bound");
@@ -24871,6 +24872,25 @@ static void test_t368(void) {
     }
     close_enough_tol(dual_obj,1.125,1e-8,"reconstructed dual objective");
     close_enough_tol(complementarity,0,1e-8,"cone complementarity");
+    {
+        const char *setting = getenv("GMB_SOCP_LDL_WIDE");
+        char *saved = setting ? strdup(setting) : NULL;
+        if (setting && !saved) {
+            check(0,"save wide-cone option");
+        } else {
+            SocpBudget routed = {.deadline = -1, .remaining = 30};
+            double rx[N] = {0}, ry[P] = {0}, rl[K] = {0};
+            setenv("GMB_SOCP_LDL_WIDE","1",1);
+            int status = socp_solve_sparse_csr_budget(N,P,&E,d,c,3,cones,&G,h,
+                                     1e-8,1e-8,30,rx,ry,rl,1,&routed);
+            if (saved) setenv("GMB_SOCP_LDL_WIDE",saved,1);
+            else unsetenv("GMB_SOCP_LDL_WIDE");
+            free(saved);
+            check(status == 0,"CSR dispatch reduces a model containing only small cones");
+            check(routed.remaining == direct.remaining,"dispatch uses the reduction's Newton budget");
+            close_enough_tol(rx[10],x[10],1e-12,"dispatch recovers the same optimum");
+        }
+    }
     SocpBudget budget = {.deadline = -1, .remaining = 0};
     check(!socp_reduce_epigraphs(N,P,&E,d,c,3,cones,&G,h,1e-8,1e-8,30,x,y,lambda,&budget),
           "failure when the iteration budget is exhausted");

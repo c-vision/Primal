@@ -151,10 +151,12 @@ In `socp.c`, `socp_reduce_epigraphs` reconstructs the primal
 epigraphs from children to parents and propagates the dual weights
 in the reverse order. It checks stationarity, cone feasibility,
 gap and complementarity in the original affine system before
-copying the candidate to the caller. It falls back to the augmented
-KKT when the pattern or certificate fails. T368 checks the worked
-example and a negative child coefficient that must bypass the
-reduction.
+copying the candidate to the caller. Selecting the reduction
+depends on the affine structure at any cone width. If the pattern
+or certificate fails, the sparse interior-point method continues
+with its usual KKT selection. T368 checks the worked example,
+dispatch on an input with small cones only, and refusal of a
+negative child coefficient.
 [Large SOCP results](../BENCHMARKS.md#riduzione-degli-epigrafi-ruotati)
 
 ## Evidence and limits

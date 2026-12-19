@@ -432,21 +432,33 @@ memory for both solvers are in the [full results](BENCHMARKS.md#pilota-large-soc
 [Reproduce the pilot](docs/mittelmann.md#large-socp)
 
 On **2026-12-19**, the optional `--wide-kkt` path recognizes the rotated
-epigraphs in both chainsing instances. It solves a reduced convex
+epigraphs in all three chainsing instances. It solves a reduced convex
 problem and reconstructs the primal and dual vectors on the original CBF.
 Each solver ran three times in alternating order with one thread.
 Times are medians, RSS is the maximum, and verification uses `1e-8`,
 a 60 s wall limit and an 8 GiB budget per process.
 
-| Instance | Primal solve (s) | Primal wall (s) | Primal RSS (GiB) | Max Primal KKT error | Clarabel solve (s) | Verified runs, Primal / Clarabel |
+| Instance | Primal solve (s) | Primal wall (s) | Primal RSS (GiB) | Max Primal verification error | Clarabel solve (s) | Verified runs, Primal / Clarabel |
 |---|---:|---:|---:|---:|---:|---:|
-| chainsing-50000-3 | 0.068 | 0.844 | 0.32 | `2.34e-12` | 2.765 | 3/3 · 0/3 |
-| chainsing-50000-2 | 0.082 | 1.261 | 0.42 | `5.33e-13` | 4.297 | 3/3 · 3/3 |
+| chainsing-50000-1 | **0.088** | 1.632 | 0.50 | `1.17e-12` | 1.642 | 3/3 · 3/3 |
+| chainsing-50000-2 | 0.069 | 1.222 | 0.42 | `5.33e-13` | 4.259 | 3/3 · 3/3 |
+| chainsing-50000-3 | 0.052 | 0.811 | 0.32 | `2.34e-12` | 2.621 | 3/3 · 0/3 |
 
 [Full results](BENCHMARKS.md#riduzione-degli-epigrafi-ruotati) ·
 [Reproduce the comparison](docs/mittelmann.md#wide-cone-augmented-kkt)
 
 ### Public instance sets
+
+#### Large SOCP benchmark
+
+Both solvers verified the original CBF at `1e-8` in all three paired
+runs. The objectives agree within `5.44e-10` relative error.
+
+| Instance | Primal solve (s) | Clarabel solve (s) | Primal / Clarabel wall (s) |
+|---|---:|---:|---:|
+| chainsing-50000-1 | **0.088** | 1.642 | **1.632** / 2.649 |
+
+[Large SOCP results](BENCHMARKS.md#riduzione-degli-epigrafi-ruotati)
 
 #### Large QP benchmarks
 
