@@ -299,6 +299,40 @@ singola.
 [Protocollo di riproduzione](docs/mittelmann.md#wide-cone-augmented-kkt) ·
 [Derivazione del KKT](algorithms/socp_symmetric_kkt.md#wide-lorentz-blocks)
 
+### Riduzione degli epigrafi ruotati
+
+Misurata il **2026-12-19** su Apple M5 Max con Apple clang 21 a `-O2`,
+Clarabel 0.11.1, un thread, tre prove seriali in ordine alternato,
+60 s nel solver e di parete, 8 GiB per processo. Il runner
+`tools/mittelmann_socp.py --wide-kkt` abilita il percorso di Primal.
+I tempi sono mediane e le colonne RSS, residui, complementarità e gap
+sono i massimi delle tre prove. Il verificatore indipendente misura
+tutti gli errori sul CBF originale a `1e-8`.
+
+Entrambe le istanze si riducono a 50.000 variabili con bound, 49.998
+termini quadratici e 49.998 termini di quarto grado. Primal riconosce
+gli epigrafi con asse fisso e le rispettive uguaglianze affini, risolve
+il problema con Newton proiettato e ricostruisce il certificato
+primale-duale. Se la struttura o la verifica rifiuta il candidato,
+il percorso usa il KKT aumentato sparso.
+
+| Istanza | Solver | Prove verificate | Solve (s) | Parete (s) | RSS (GiB) | Obiettivo | Residuo primale | Residuo duale | Complementarità | Gap relativo |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| chainsing-50000-3 | Primal | 3/3 | 0.068 | 0.844 | 0.32 | `1513.4129932394` | `0.00e+00` | `1.18e-19` | `2.32e-12` | `2.34e-12` |
+| chainsing-50000-3 | Clarabel | 0/3 | 2.765 | 3.413 | 0.61 | `1513.4128558125` | `4.91e-09` | `1.03e-13` | `7.21e-08` | `4.72e-09` |
+| chainsing-50000-2 | Primal | 3/3 | 0.082 | 1.261 | 0.42 | `1513.4129932380` | `4.67e-14` | `4.67e-14` | `5.24e-13` | `5.33e-13` |
+| chainsing-50000-2 | Clarabel | 3/3 | 4.297 | 5.157 | 0.81 | `1513.4129214924` | `1.21e-09` | `1.66e-13` | `8.38e-09` | `1.13e-09` |
+
+Su `-2` entrambi i solver passano i controlli indipendenti. La
+distanza relativa fra gli obiettivi pubblicati è `4.74e-08`.
+Su `-3` Clarabel restituisce `AlmostSolved` e il verificatore
+respinge tutti e tre i punti per complementarità. Il tempo di solve
+di Primal copre `PRIMAL_optimize`; quello di Clarabel esclude la
+costruzione del solver. La parete include lettura, setup, solve e
+verifica.
+[Protocollo](docs/mittelmann.md#wide-cone-augmented-kkt) ·
+[Derivazione](algorithms/socp_symmetric_kkt.md#fixed-axis-rotated-epigraphs)
+
 ## Pilota QP Mittelmann
 
 Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con

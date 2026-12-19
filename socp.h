@@ -58,6 +58,13 @@ int socp_solve_sparse_csr_budget(int n, int p, const SocpCsr *E,
                double tol_gap, double tol_feas, int max_iter,
                double *x, double *y, double *lambda, int allow_qd, SocpBudget *budget);
 
+/* Internal fixed-axis rotated epigraph reduction. Returns 1 with a checked
+ * primal-dual point, or 0 without changing the output buffers. */
+int socp_reduce_epigraphs(int n, int p, const SocpCsr *E, const double *d, const double *c,
+                          int ncones, const SocpCone *cones, const SocpCsr *G, const double *h,
+                          double tol_gap, double tol_feas, int max_iter,
+                          double *x, double *y, double *lambda, SocpBudget *budget);
+
 /* Internal cone ratio test, shared by both engines; exposed for exact
  * geometric regression tests. type 0 = R+, type 1 = SOC. */
 double socp_step_len(const double *v, const double *dv, int type, int k);

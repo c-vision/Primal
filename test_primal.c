@@ -24812,8 +24812,77 @@ static void test_t367(void) {
           budget.remaining == 100,"expired deadline stops before taking a Newton step");
 }
 
+/* T368: min (x-3/4)^2+x^4+(v-2)^2 on [0,1]^2, lifted through a
+ * parent and child rotated cone. The optimum is (1/2,1) at 9/8. */
+static void test_t368(void) {
+    cur_name = "T368 nested rotated epigraphs";
+    enum { N = 12, P = 8, K = 12 };
+    int ep[] = {0,1,3,5,7,9,10,12,14};
+    int ei[] = {2,3,10,0,4,5,11,1,6,7,8,11,0,9};
+    double ev[] = {-1,-1,1,1,-1,-1,1,1,-1,-1,-1,1,1,-1};
+    double d[] = {-.5,0,.75,0,2,-.5,0,0};
+    double c[N] = {0};
+    c[10] = 1;
+    int gp[] = {0,1,2,3,4,6,8,9,10,11,13,15,16};
+    int gi[] = {0,0,1,1,2,3,2,3,4,5,6,7,8,7,8,9};
+    double a = 1/sqrt(2.0);
+    double gv[] = {1,-1,1,-1,a,a,a,-a,1,1,1,a,a,-a,a,1};
+    double h[K] = {0,1,0,1};
+    SocpCsr E = {P,N,ep,ei,ev}, G = {K,N,gp,gi,gv};
+    SocpCone cones[] = {{0,4,NULL},{1,5,NULL},{1,3,NULL}};
+    double x[N] = {0}, y[P] = {0}, lambda[K] = {0};
+    int ok = socp_reduce_epigraphs(N,P,&E,d,c,3,cones,&G,h,1e-8,1e-8,30,x,y,lambda,NULL);
+    check(ok, "recognized one nested and two direct affine terms");
+    close_enough_tol(x[0],.5,1e-8,"interior master optimum");
+    close_enough_tol(x[1],1,1e-8,"active upper bound");
+    close_enough_tol(x[11],.25,1e-8,"child epigraph reconstructed");
+    close_enough_tol(x[10],1.125,1e-8,"parent epigraph and objective");
+    double stationarity[N], slack[K], dual_obj = 0.0, complementarity = 0.0;
+    memcpy(stationarity,c,sizeof(stationarity));
+    for (int i = 0; i < P; i++) {
+        double activity = 0.0;
+        for (int q = ep[i]; q < ep[i+1]; q++) {
+            activity += ev[q]*x[ei[q]];
+            stationarity[ei[q]] += ev[q]*y[i];
+        }
+        close_enough_tol(activity,d[i],1e-8,"original equality");
+        dual_obj -= d[i]*y[i];
+    }
+    for (int i = 0; i < K; i++) {
+        slack[i] = h[i];
+        for (int q = gp[i]; q < gp[i+1]; q++) {
+            slack[i] += gv[q]*x[gi[q]];
+            stationarity[gi[q]] -= gv[q]*lambda[i];
+        }
+        dual_obj -= h[i]*lambda[i];
+        complementarity += slack[i]*lambda[i];
+        if (i < 4) check(slack[i] >= 0 && lambda[i] >= 0,"box primal and dual feasibility");
+    }
+    for (int i = 0; i < N; i++)
+        close_enough_tol(stationarity[i],0,1e-8,"original stationarity");
+    for (int k = 1, offset = 4; k <= 2; offset += cones[k++].nmem) {
+        double primal_tail = 0.0, dual_tail = 0.0;
+        for (int i = offset+1; i < offset+cones[k].nmem; i++) {
+            primal_tail = hypot(primal_tail,slack[i]);
+            dual_tail = hypot(dual_tail,lambda[i]);
+        }
+        check(slack[offset]+1e-8 >= primal_tail,"original Lorentz primal");
+        check(lambda[offset]+1e-8 >= dual_tail,"original Lorentz dual");
+    }
+    close_enough_tol(dual_obj,1.125,1e-8,"reconstructed dual objective");
+    close_enough_tol(complementarity,0,1e-8,"cone complementarity");
+    SocpBudget budget = {.deadline = -1, .remaining = 0};
+    check(!socp_reduce_epigraphs(N,P,&E,d,c,3,cones,&G,h,1e-8,1e-8,30,x,y,lambda,&budget),
+          "failure when the iteration budget is exhausted");
+    ev[6] = -1;
+    check(!socp_reduce_epigraphs(N,P,&E,d,c,3,cones,&G,h,1e-8,1e-8,30,x,y,lambda,NULL),
+          "negative child link is outside the convex reduction");
+    close_enough_tol(x[10],1.125,1e-8,"refusal leaves the published buffer intact");
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t368();
     test_t367();
     test_t366();
     test_t365();

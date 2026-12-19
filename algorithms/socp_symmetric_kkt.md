@@ -111,6 +111,52 @@ checks pass. If the candidate fails, the interior-point method
 continues from the original iterate.
 [Measurements and reproduction](../docs/mittelmann.md#wide-cone-augmented-kkt)
 
+### Fixed-axis rotated epigraphs
+
+If a private rotated-cone block has one fixed axis `a > 0`, its
+other axis `t` bounds a squared norm. If the objective increases
+with `t`, the smallest admissible value is optimal at fixed `v`.
+
+$$
+2at\geq\|v\|_2^2
+\quad\Longrightarrow\quad
+t_*(v)=\frac{\|v\|_2^2}{2a}.
+$$
+
+If one tail coordinate of a parent is a positive multiple of a
+child epigraph with one affine tail, eliminating the child gives
+a fourth power in the parent's objective. The implementation
+recognizes these affine equalities and singleton bounds in the
+sparse input. It checks that cone coordinates have private
+definitions and that every zero-cost epigraph has exactly one
+parent. The reduced problem is a box-constrained convex sum
+of weighted squares and fourth powers of affine expressions.
+
+Let `r` be an affine residual with coefficient vector `v` and
+positive weight `w`. A squared term contributes `2w vvᵀ` to the
+Hessian, and a fourth power contributes `12wr² vvᵀ`. Primal applies
+these rank-one terms directly to vectors in diagonally preconditioned
+conjugate gradients. At each Newton step it excludes active
+coordinates whose descent direction points out of the box,
+projects the trial point onto the box,
+and backtracks against the reduced objective.
+
+For example, one child can impose `u ≥ x²`, and a parent can impose
+`t ≥ (x − 3/4)² + u² + (v − 2)²` with `x,v ∈ [0,1]`. The
+reduced derivative in `x` is `2(x − 3/4) + 4x³`, which vanishes
+at `x = 1/2`. The other coordinate reaches its upper bound
+`v = 1`. The lifted point has `u = 1/4` and objective `t = 9/8`.
+
+In `socp.c`, `socp_reduce_epigraphs` reconstructs the primal
+epigraphs from children to parents and propagates the dual weights
+in the reverse order. It checks stationarity, cone feasibility,
+gap and complementarity in the original affine system before
+copying the candidate to the caller. It falls back to the augmented
+KKT when the pattern or certificate fails. T368 checks the worked
+example and a negative child coefficient that must bypass the
+reduction.
+[Large SOCP results](../BENCHMARKS.md#riduzione-degli-epigrafi-ruotati)
+
 ## Evidence and limits
 
 T284 checks sparse LDL against known points and dense LU, including numerical

@@ -1664,6 +1664,442 @@ int socp_solve_sparse_csr(int n,int p,const SocpCsr *E,const double *d,const dou
     return socp_solve_sparse_csr_budget(n,p,E,d,c,ncones,cones,G,h,
                                         tol_gap,tol_feas,max_iter,x,y,lam,allow_qd,NULL);
 }
+/* A private rotated epigraph with a fixed positive axis is a sum of
+ * squared affine functions. A child epigraph used positively as one
+ * tail of a root contributes the square of its own quadratic. For a
+ * child with one tail this is a weighted fourth power. */
+enum { EPI_AFFINE_MAX = 4 };
+typedef struct {
+    int row, alias_block, master;
+} EpigraphColumn;
+typedef struct {
+    int offset, dim, fixed, epi, alias, child;
+    double axis;
+} EpigraphBlock;
+typedef struct {
+    int count, col[EPI_AFFINE_MAX], fourth;
+    double coef[EPI_AFFINE_MAX], offset, weight;
+} EpigraphTerm;
+typedef struct {
+    int lower_row, upper_row;
+    double lower, upper;
+} EpigraphBound;
+typedef struct {
+    const SpMat *E, *G;
+    const double *d, *h, *c;
+    int n, p, K, orthant, blocks, masters, count;
+    double tolerance;
+    EpigraphColumn *column;
+    EpigraphBlock *block;
+    EpigraphTerm *term;
+    EpigraphBound *bound;
+} EpigraphModel;
+
+static int epigraph_member(EpigraphModel *m, unsigned char *claimed, int j) {
+    const SpMat *E = m->E;
+    EpigraphColumn *col = m->column+j;
+    if (col->row >= 0 || m->c[j] != 0.0 || E->cp[j+1] != E->cp[j]+1 ||
+        E->cv[E->cp[j]] != -1.0) return 0;
+    int row = E->ci[E->cp[j]];
+    if (claimed[row]) return 0;
+    claimed[row] = 1;
+    col->row = row;
+    return 1;
+}
+
+static int epigraph_blocks(EpigraphModel *m, const SocpCone *cones) {
+    const SpMat *G = m->G, *E = m->E;
+    const double rotation = 1.0/sqrt(2.0);
+    unsigned char *claimed = calloc((size_t)m->p, 1);
+    if (!claimed) return 0;
+    int ok = 0, off = m->orthant;
+    for (int k = 0; k < m->blocks; k++) {
+        int dim = cones[k].nmem;
+        if (cones[k].type != 1 || dim < 3 || dim > m->K-off) goto done;
+        int t = G->rp[off], r = G->rp[off+1];
+        if (r-t != 2 ||
+            G->rp[off+2]-r != 2 || m->h[off] != 0.0 || m->h[off+1] != 0.0 ||
+            G->rv[t] != rotation || G->rv[t+1] != rotation ||
+            G->ri[t] != G->ri[r] || G->ri[t+1] != G->ri[r+1] ||
+            fabs(G->rv[r]) != rotation || G->rv[r+1] != -G->rv[r]) goto done;
+        int a = G->ri[t], b = G->ri[t+1];
+        if (!epigraph_member(m,claimed,a) || !epigraph_member(m,claimed,b)) goto done;
+        int ra = m->column[a].row, rb = m->column[b].row;
+        if (E->rp[ra+1]-E->rp[ra] != 1) {
+            int swap = a; a = b; b = swap;
+            swap = ra; ra = rb; rb = swap;
+        }
+        double axis = -m->d[ra];
+        if (E->rp[ra+1]-E->rp[ra] != 1 || !(axis > 0.0) || !isfinite(axis) ||
+            E->rp[rb+1]-E->rp[rb] != 2 || m->d[rb] != 0.0) goto done;
+        int q = E->rp[rb] + (E->ri[E->rp[rb]] == b);
+        int alias = E->ri[q];
+        if (E->rv[q] != 1.0 || m->column[alias].alias_block >= 0 ||
+            !(m->c[alias] >= 0.0) || !isfinite(m->c[alias])) goto done;
+        m->column[alias].alias_block = k;
+        m->block[k] = (EpigraphBlock){off,dim,a,b,alias,0,axis};
+        for (int i = off+2; i < off+dim; i++) {
+            int at = G->rp[i];
+            if (G->rp[i+1] != at+1 || G->rv[at] != 1.0 || m->h[i] != 0.0 ||
+                !epigraph_member(m,claimed,G->ri[at])) goto done;
+        }
+        off += dim;
+    }
+    if (off != m->K) goto done;
+    for (int i = 0; i < m->p; i++) if (!claimed[i]) goto done;
+    for (int j = 0; j < m->n; j++) {
+        EpigraphColumn *v = m->column+j;
+        if (v->alias_block >= 0 && v->row >= 0) goto done;
+        if (v->row < 0 && v->alias_block < 0) {
+            if (m->c[j] != 0.0) goto done;
+            v->master = m->masters++;
+        }
+    }
+    ok = m->masters > 0;
+done:
+    free(claimed);
+    return ok;
+}
+
+static int epigraph_bounds(EpigraphModel *m) {
+    const SpMat *G = m->G;
+    for (int j = 0; j < m->masters; j++)
+        m->bound[j] = (EpigraphBound){-1,-1,-INFINITY,INFINITY};
+    for (int i = 0; i < m->orthant; i++) {
+        int at = G->rp[i];
+        if (G->rp[i+1] != at+1 || G->rv[at] == 0.0) return 0;
+        int j = m->column[G->ri[at]].master;
+        if (j < 0) return 0;
+        EpigraphBound *b = m->bound+j;
+        double value = -m->h[i]/G->rv[at];
+        if (!isfinite(value)) return 0;
+        if (G->rv[at] > 0.0) {
+            if (b->lower_row >= 0) return 0;
+            b->lower_row = i;
+            b->lower = value;
+        } else {
+            if (b->upper_row >= 0) return 0;
+            b->upper_row = i;
+            b->upper = value;
+        }
+        if (b->lower > b->upper) return 0;
+    }
+    return 1;
+}
+
+/* Returns the private affine definition of a transverse cone coordinate. */
+static int epigraph_tail_row(const EpigraphModel *m, int cone_row) {
+    return m->column[m->G->ri[m->G->rp[cone_row]]].row;
+}
+
+static int epigraph_terms(EpigraphModel *m, EpigraphBlock *b, double weight, int fourth) {
+    const SpMat *E = m->E;
+    double divisor = 2*b->axis;
+    weight /= fourth ? divisor*divisor : divisor;
+    if (!(weight > 0.0) || !isfinite(weight)) return 0;
+    for (int i = b->offset+2; i < b->offset+b->dim; i++) {
+        int row = epigraph_tail_row(m,i);
+        int tail = m->G->ri[m->G->rp[i]];
+        EpigraphTerm term = {0};
+        term.offset = -m->d[row];
+        term.weight = weight;
+        term.fourth = fourth;
+        int child = -1;
+        double link = 0.0;
+        for (int at = E->rp[row]; at < E->rp[row+1]; at++) {
+            int j = E->ri[at];
+            if (j == tail) continue;
+            EpigraphColumn col = m->column[j];
+            if (col.alias_block >= 0) {
+                if (E->rp[row+1]-E->rp[row] != 2 || fourth || term.offset != 0.0 ||
+                    !(E->rv[at] > 0.0)) return 0;
+                child = col.alias_block;
+                link = E->rv[at];
+            } else {
+                if (col.master < 0 || term.count == EPI_AFFINE_MAX) return 0;
+                term.col[term.count] = col.master;
+                term.coef[term.count++] = E->rv[at];
+            }
+        }
+        if (child < 0) {
+            m->term[m->count++] = term;
+        } else {
+            EpigraphBlock *dep = m->block+child;
+            if (dep->child || dep->dim != 3 || m->c[dep->alias] != 0.0) return 0;
+            dep->child = 1;
+            if (!epigraph_terms(m,dep,weight*link*link,1)) return 0;
+        }
+    }
+    return 1;
+}
+
+static double epigraph_value(const EpigraphModel *m, const double *x, double *gradient,
+                             double *curvature, double *diagonal) {
+    double value = 0.0;
+    if (gradient) {
+        memset(gradient,0,(size_t)m->masters*sizeof(*gradient));
+        memset(diagonal,0,(size_t)m->masters*sizeof(*diagonal));
+    }
+    for (int i = 0; i < m->count; i++) {
+        const EpigraphTerm *t = m->term+i;
+        double residual = t->offset;
+        for (int j = 0; j < t->count; j++) residual += t->coef[j]*x[t->col[j]];
+        double square = residual*residual;
+        value += t->weight*square*(t->fourth ? square : 1.0);
+        if (gradient) {
+            double slope = t->weight*residual*(t->fourth ? 4*square : 2.0);
+            double derivative = t->weight*(t->fourth ? 12*square : 2.0);
+            curvature[i] = derivative;
+            for (int j = 0; j < t->count; j++) {
+                int col = t->col[j];
+                gradient[col] += slope*t->coef[j];
+                diagonal[col] += derivative*t->coef[j]*t->coef[j];
+            }
+        }
+    }
+    return value;
+}
+
+/* Diagonally preconditioned CG on the free coordinates. Each term updates
+ * the Hessian by a nonnegative rank-one matrix. Keep it matrix-free. */
+static int epigraph_newton(const EpigraphModel *m, const double *diag, const double *curv,
+                           const double *g, const double *x, double *step,
+                           double *r, double *s, double *Hs, unsigned char *free_col) {
+    int n = m->masters;
+    double energy = 0.0, norm = 0.0;
+    for (int j = 0; j < n; j++) {
+        const EpigraphBound *b = m->bound+j;
+        free_col[j] = diag[j] > 0.0 && b->lower < b->upper &&
+                      !(x[j] <= b->lower && g[j] >= 0.0) &&
+                      !(x[j] >= b->upper && g[j] <= 0.0);
+        step[j] = 0.0;
+        r[j] = free_col[j] ? -g[j] : 0.0;
+        s[j] = free_col[j] ? r[j]/diag[j] : 0.0;
+        energy += r[j]*s[j];
+        norm = fmax(norm,fabs(r[j]));
+    }
+    double target = fmax(1e-14,1e-9*norm);
+    for (int k = 0; k < 80 && norm > target; k++) {
+        memset(Hs,0,(size_t)n*sizeof(*Hs));
+        for (int i = 0; i < m->count; i++) {
+            const EpigraphTerm *t = m->term+i;
+            double inner = 0.0;
+            for (int j = 0; j < t->count; j++) inner += t->coef[j]*s[t->col[j]];
+            inner *= curv[i];
+            for (int j = 0; j < t->count; j++) Hs[t->col[j]] += t->coef[j]*inner;
+        }
+        double ss = qd_dot(s,Hs,n);
+        if (!(ss > 0.0) || !isfinite(ss) || !(energy > 0.0)) return 0;
+        double alpha = energy/ss, next = 0.0;
+        norm = 0.0;
+        for (int j = 0; j < n; j++) if (free_col[j]) {
+            step[j] += alpha*s[j];
+            r[j] -= alpha*Hs[j];
+            norm = fmax(norm,fabs(r[j]));
+            next += r[j]*(r[j]/diag[j]);
+        }
+        double beta = next/energy;
+        for (int j = 0; j < n; j++) if (free_col[j]) s[j] = r[j]/diag[j]+beta*s[j];
+        energy = next;
+    }
+    return norm <= target;
+}
+
+static double epigraph_clip(double x, const EpigraphBound *b) {
+    return fmax(b->lower,fmin(b->upper,x));
+}
+
+static int epigraph_optimize(const EpigraphModel *m, double *x, SocpBudget *budget, int maxit) {
+    int n = m->masters, ok = 0;
+    double *work = malloc(((size_t)7*n+m->count)*sizeof(*work));
+    unsigned char *free_col = malloc((size_t)n);
+    if (!work || !free_col) goto done;
+    double *g = work, *diag = g+n, *step = diag+n, *r = step+n, *s = r+n;
+    double *Hs = s+n, *trial = Hs+n, *curv = trial+n;
+    for (int j = 0; j < n; j++) x[j] = epigraph_clip(0.0,m->bound+j);
+    for (int k = 0; k < maxit && k < 30 && socp_take_iteration(budget); k++) {
+        if (primal_cb_iter_on) primal_cb_iter(34);
+        double f = epigraph_value(m,x,g,curv,diag), error = 0.0;
+        if (!isfinite(f)) break;
+        for (int j = 0; j < n; j++) {
+            if (!isfinite(g[j])) { error = INFINITY; break; }
+            error = fmax(error,fabs(epigraph_clip(x[j]-g[j],m->bound+j)-x[j]));
+        }
+        if (error <= fmin(1e-12,0.1*m->tolerance)) { ok = 1; break; }
+        if (!epigraph_newton(m,diag,curv,g,x,step,r,s,Hs,free_col)) break;
+        int accepted = 0;
+        for (double a = 1.0; a >= 0x1p-20; a *= .5) {
+            double slope = 0.0;
+            for (int j = 0; j < n; j++) {
+                trial[j] = epigraph_clip(x[j]+a*step[j],m->bound+j);
+                slope += g[j]*(trial[j]-x[j]);
+            }
+            double next = epigraph_value(m,trial,NULL,NULL,NULL);
+            if (slope < 0.0 && next <= f+1e-4*slope+16*DBL_EPSILON*(1+fabs(f))) {
+                memcpy(x,trial,(size_t)n*sizeof(*x));
+                accepted = 1;
+                break;
+            }
+        }
+        if (!accepted) break;
+    }
+done:
+    free(work);
+    free(free_col);
+    return ok;
+}
+
+static void epigraph_primal_block(const EpigraphModel *m, const EpigraphBlock *b, double *x) {
+    x[b->fixed] = b->axis;
+    double norm = 0.0;
+    for (int i = b->offset+2; i < b->offset+b->dim; i++) {
+        int j = m->G->ri[m->G->rp[i]], row = m->column[j].row;
+        double value = -m->d[row];
+        for (int q = m->E->rp[row]; q < m->E->rp[row+1]; q++)
+            if (m->E->ri[q] != j) value += m->E->rv[q]*x[m->E->ri[q]];
+        x[j] = value;
+        norm += value*value;
+    }
+    x[b->alias] = x[b->epi] = norm/(2*b->axis);
+}
+
+static void epigraph_dual_block(const EpigraphModel *m, const EpigraphBlock *b,
+                                const double *x, double *y, double *lambda, double *cost) {
+    double g = cost[b->alias], ratio = g/b->axis;
+    double axial = ratio*x[b->epi], rotation = 1.0/sqrt(2.0);
+    y[m->column[b->epi].row] = -g;
+    y[m->column[b->fixed].row] = -axial;
+    lambda[b->offset] = rotation*(g+axial);
+    int r = m->G->rp[b->offset+1];
+    lambda[b->offset+1] = m->G->rv[r]*(m->G->ri[r] == b->fixed ? axial-g : g-axial);
+    for (int i = b->offset+2; i < b->offset+b->dim; i++) {
+        int j = m->G->ri[m->G->rp[i]], row = m->column[j].row;
+        y[row] = ratio*x[j];
+        lambda[i] = -y[row];
+        for (int q = m->E->rp[row]; q < m->E->rp[row+1]; q++)
+            if (m->E->ri[q] != j) cost[m->E->ri[q]] += m->E->rv[q]*y[row];
+    }
+}
+
+static int epigraph_recover(const EpigraphModel *m, const double *base,
+                            double *x, double *y, double *lambda, double gap_tol) {
+    double *work = malloc(((size_t)4*m->n+2*(size_t)m->p+2*(size_t)m->K)*sizeof(*work));
+    if (!work) return 0;
+    double *primal = work, *dual = primal+m->n, *cone = dual+m->p;
+    double *cost = cone+m->K, *et = cost+m->n, *gt = et+m->n;
+    double *eq = gt+m->n, *slack = eq+m->p;
+    memcpy(cost,m->c,(size_t)m->n*sizeof(*cost));
+    memset(primal,0,(size_t)m->n*sizeof(*primal));
+    memset(cone,0,(size_t)m->K*sizeof(*cone));
+    for (int j = 0; j < m->n; j++)
+        if (m->column[j].master >= 0) primal[j] = base[m->column[j].master];
+    for (int child = 1; child >= 0; child--)
+        for (int k = 0; k < m->blocks; k++) if (m->block[k].child == child)
+            epigraph_primal_block(m,m->block+k,primal);
+    for (int child = 0; child <= 1; child++)
+        for (int k = 0; k < m->blocks; k++) if (m->block[k].child == child)
+            epigraph_dual_block(m,m->block+k,primal,dual,cone,cost);
+    for (int j = 0; j < m->n; j++) if (m->column[j].master >= 0) {
+        const EpigraphBound *b = m->bound+m->column[j].master;
+        int row = cost[j] >= 0.0 && primal[j] == b->lower ? b->lower_row :
+                  cost[j] <= 0.0 && primal[j] == b->upper ? b->upper_row : -1;
+        if (row >= 0) cone[row] = cost[j]/m->G->rv[m->G->rp[row]];
+    }
+
+    /* Check the reconstructed point in the unscaled affine system. The
+     * projected gradient in the reduced model is used only to stop Newton. */
+    sp_row(m->E,primal,eq,m->p);
+    sp_row(m->G,primal,slack,m->K);
+    sp_colT(m->E,dual,et,m->n);
+    sp_colT(m->G,cone,gt,m->n);
+    double tf = m->tolerance, pobj = 0.0, dobj = 0.0, row_product = 0.0;
+    int ok = 1;
+    for (int j = 0; j < m->n && ok; j++) {
+        double scale = 1+fmax(fabs(et[j]),fabs(gt[j]));
+        ok = isfinite(primal[j]) && isfinite(scale) &&
+             fabs(m->c[j]+et[j]-gt[j]) <= tf*scale;
+        pobj += m->c[j]*primal[j];
+    }
+    for (int i = 0; i < m->p && ok; i++) {
+        double residual = eq[i]-m->d[i];
+        ok = fabs(residual) <= tf*(1+fabs(m->d[i]));
+        row_product -= residual*dual[i];
+        dobj -= m->d[i]*dual[i];
+    }
+    for (int i = 0; i < m->K && ok; i++) {
+        slack[i] += m->h[i];
+        ok = isfinite(slack[i]) && isfinite(cone[i]);
+        dobj -= m->h[i]*cone[i];
+    }
+    for (int i = 0; i < m->orthant && ok; i++) {
+        ok = slack[i] >= -tf*(1+fabs(m->h[i])) && cone[i] >= 0.0;
+        row_product += slack[i]*cone[i];
+    }
+    for (int k = 0; k < m->blocks && ok; k++) {
+        const EpigraphBlock *b = m->block+k;
+        int o = b->offset;
+        double primal_tail = 0.0, dual_tail = 0.0;
+        for (int i = o+1; i < o+b->dim; i++) {
+            primal_tail = hypot(primal_tail,slack[i]);
+            dual_tail = hypot(dual_tail,cone[i]);
+        }
+        ok = primal_tail-slack[o] <= tf*(1+primal_tail) &&
+             dual_tail-cone[o] <= tf*(1+dual_tail);
+    }
+    double scale = 1+fmin(fabs(pobj),fabs(dobj)), gap = pobj-dobj;
+    ok = ok && isfinite(gap) && fabs(gap) <= gap_tol*scale &&
+         fmax(fabs(row_product),fabs(gap-row_product)) <= gap_tol*scale;
+    if (ok) {
+        memcpy(x,primal,(size_t)m->n*sizeof(*x));
+        memcpy(y,dual,(size_t)m->p*sizeof(*y));
+        memcpy(lambda,cone,(size_t)m->K*sizeof(*lambda));
+    }
+    free(work);
+    return ok;
+}
+
+int socp_reduce_epigraphs(int n,int p,const SocpCsr *E,const double *d,const double *c,
+                                 int nc,const SocpCone *cones,const SocpCsr *G,const double *h,
+                                 double tg,double tf,int maxit,double *x,double *y,double *lm,
+                                 SocpBudget *budget) {
+    if (n < 1 || p < 1 || nc < 2 || maxit < 2 || cones[0].type != 0 ||
+        cones[0].nmem < 0 || cones[0].nmem > G->rows) return 0;
+    SpMat es = {0}, gs = {0};
+    EpigraphModel m = {.E=&es,.G=&gs,.d=d,.h=h,.c=c,.n=n,.p=p,.K=G->rows,
+                       .orthant=cones[0].nmem,.blocks=nc-1,.tolerance=tf};
+    double *master = NULL;
+    int ok = 0;
+    if (spmat_init_csr(&es,E,p,n) || spmat_init_csr(&gs,G,G->rows,n)) goto done;
+    m.column = malloc((size_t)n*sizeof(*m.column));
+    m.block = malloc((size_t)m.blocks*sizeof(*m.block));
+    if (!m.column || !m.block) goto done;
+    for (int j = 0; j < n; j++) m.column[j] = (EpigraphColumn){-1,-1,-1};
+    if (!epigraph_blocks(&m,cones+1)) goto done;
+    m.bound = malloc((size_t)m.masters*sizeof(*m.bound));
+    m.term = malloc((size_t)m.K*sizeof(*m.term));
+    master = malloc((size_t)m.masters*sizeof(*master));
+    if (!m.bound || !m.term || !master || !epigraph_bounds(&m)) goto done;
+    for (int k = 0; k < m.blocks; k++) {
+        double cost = c[m.block[k].alias];
+        if (cost > 0.0 && !epigraph_terms(&m,m.block+k,cost,0)) goto done;
+    }
+    for (int k = 0; k < m.blocks; k++)
+        if (c[m.block[k].alias] == 0.0 && !m.block[k].child) goto done;
+    ok = epigraph_optimize(&m,master,budget,maxit) &&
+         epigraph_recover(&m,master,x,y,lm,tg);
+    if (ok && getenv("GMB_DBG"))
+        fprintf(stderr,"  [route] rotated epigraph reduction masters=%d terms=%d\n",m.masters,m.count);
+done:
+    free(master);
+    free(m.column);
+    free(m.block);
+    free(m.term);
+    free(m.bound);
+    spmat_free(&es);
+    spmat_free(&gs);
+    return ok;
+}
+
 int socp_solve_sparse_csr_budget(int n,int p,const SocpCsr *E,const double *d,const double *c,
                       int ncones,const SocpCone *cones,const SocpCsr *G,const double *h,
                       double tol_gap,double tol_feas,int max_iter,double *x,double *y,double *lam,
@@ -1675,6 +2111,8 @@ int socp_solve_sparse_csr_budget(int n,int p,const SocpCsr *E,const double *d,co
     }
     if(!wide)return socp_solve_sparse_impl(n,p,NULL,d,c,ncones,cones,NULL,h,
                                   tol_gap,tol_feas,max_iter,x,y,lam,allow_qd,E,G,budget);
+    if(socp_reduce_epigraphs(n,p,E,d,c,ncones,cones,G,h,tol_gap,tol_feas,
+                             max_iter,x,y,lam,budget)) return OPT_OK;
     SocpCsr scaled=*G;
     const int nnz=G->ptr[G->rows];
     scaled.val=malloc((size_t)nnz*sizeof(*scaled.val));

@@ -411,7 +411,7 @@ repeats under the 60 s budget.
 
 ### Mittelmann Large SOCP
 
-The **2026-12-16** pilot compares Primal with Clarabel 0.11.1 on the five
+The **2026-12-16** default-path pilot compares Primal with Clarabel 0.11.1 on the five
 instances with the most columns in the Mittelmann Large SOCP table.
 Both solvers use one thread and tolerances of `1e-8`. The independent
 check measures each result on the original CBF. Clarabel verifies
@@ -431,19 +431,20 @@ bottleneck in the sparse LU factorization. Clarabel setup times and peak
 memory for both solvers are in the [full results](BENCHMARKS.md#pilota-large-socp-mittelmann).
 [Reproduce the pilot](docs/mittelmann.md#large-socp)
 
-The **2026-12-19** wide-cone run uses Primal's experimental sparse
-augmented KKT, enabled with `--wide-kkt`. Both chainsing instances pass
-the independent check on the original CBF at `1e-8` within 60 s of wall
-time and 8 GiB per process.
+On **2026-12-19**, the optional `--wide-kkt` path recognizes the rotated
+epigraphs in both chainsing instances. It solves a reduced convex
+problem and reconstructs the primal and dual vectors on the original CBF.
+Each solver ran three times in alternating order with one thread.
+Times are medians, RSS is the maximum, and verification uses `1e-8`,
+a 60 s wall limit and an 8 GiB budget per process.
 
-| Instance | Primal solve (s) | Primal wall (s) | Primal RSS (GiB) | Max Primal KKT error | Clarabel solve (s) | Clarabel verification |
-|---|---:|---:|---:|---:|---:|---|
-| chainsing-50000-3 | 17.309 | 18.067 | 0.70 | `7.54e-09` | 2.607 | AlmostSolved, KKT `7.21e-08` |
-| chainsing-50000-2 | 44.167 | 45.400 | 0.87 | `9.98e-09` | 4.110 | verified optimum |
+| Instance | Primal solve (s) | Primal wall (s) | Primal RSS (GiB) | Max Primal KKT error | Clarabel solve (s) | Verified runs, Primal / Clarabel |
+|---|---:|---:|---:|---:|---:|---:|
+| chainsing-50000-3 | 0.068 | 0.844 | 0.32 | `2.34e-12` | 2.765 | 3/3 · 0/3 |
+| chainsing-50000-2 | 0.082 | 1.261 | 0.42 | `5.33e-13` | 4.297 | 3/3 · 3/3 |
 
-One run per solver and instance, with one thread and the same resource limits.
-[Full results](BENCHMARKS.md#kkt-aumentato-con-correzione-diretta) ·
-[Reproduce the run](docs/mittelmann.md#wide-cone-augmented-kkt)
+[Full results](BENCHMARKS.md#riduzione-degli-epigrafi-ruotati) ·
+[Reproduce the comparison](docs/mittelmann.md#wide-cone-augmented-kkt)
 
 ### Public instance sets
 

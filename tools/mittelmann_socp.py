@@ -34,7 +34,7 @@ def main():
     parser.add_argument("--memory-limit-mib", type=int, default=8192)
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--wide-kkt", action="store_true",
-                        help="Opt in to Primal's sparse augmented KKT for wide cones")
+                        help="Enable Primal's rotated epigraph reduction and sparse wide-cone KKT")
     opt = parser.parse_args()
     if (min(opt.runs, opt.memory_limit_mib) < 1 or
             not all(math.isfinite(v) and v > 0 for v in (opt.tol, opt.limit, opt.wall_limit))):
