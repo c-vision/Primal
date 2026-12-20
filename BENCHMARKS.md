@@ -357,6 +357,24 @@ verifica.
 [Protocollo](docs/mittelmann.md#wide-cone-augmented-kkt) ·
 [Derivazione](algorithms/socp_symmetric_kkt.md#fixed-axis-rotated-epigraphs)
 
+### Verifica delle istanze db entro 60 s
+
+Misurata il **2026-12-19** su Apple M5 Max con Apple clang 21 a `-O2`,
+Primal al commit `ccfd6aa` e Clarabel 0.11.1. Una prova per solver e
+istanza sul CBF originale, un thread, 60 s nel solver e di parete,
+8 GiB per processo. Il runner usa `--wide-kkt` per Primal e verifica
+gli errori scalati a `1e-8`.
+
+| Istanza | Solver | Esito | Solve (s) | Parete (s) | Picco RSS (GiB) | Errore massimo di verifica |
+|---|---|---|---:|---:|---:|---:|
+| db-joint-soerensen | Primal | Timeout in solve | — | 60.043 | 2.16 | — |
+| db-joint-soerensen | Clarabel | NumericalError | 42.868 | 45.881 | 3.58 | — |
+| db-plate-yield-line | Primal | Timeout in solve | — | 60.007 | 0.56 | — |
+| db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.082 | 7.958 | 0.90 | `1.39e-03` |
+
+Per riprodurre le prove, usare `--cases db-joint-soerensen db-plate-yield-line`
+e `--runs 1` nel comando del [protocollo di verifica](docs/mittelmann.md#wide-cone-augmented-kkt).
+
 ## Pilota QP Mittelmann
 
 Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con

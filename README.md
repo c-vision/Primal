@@ -413,54 +413,27 @@ repeats under the 60 s budget.
 
 ### Mittelmann Large SOCP
 
-The **2026-12-16** default-path pilot compares Primal with Clarabel 0.11.1 on the five
-instances with the most columns in the Mittelmann Large SOCP table.
-Both solvers use one thread and tolerances of `1e-8`. The independent
-check measures each result on the original CBF. Clarabel verifies
-**2 of 5** optima and Primal verifies **0 of 5** under the pilot limits.
+Measured on **2026-12-19** on the original CBF instances. Primal uses
+`--wide-kkt` and Clarabel is at version 0.11.1. Each process uses one
+thread, a 60 s wall limit and an 8 GiB RSS budget. Independent verification
+requires `1e-8`. The chainsing rows show medians from three alternating
+runs per solver and the maximum RSS. Each db instance has one run per solver.
 
-| Instance | CBF variables × rows | Primal status | Clarabel solve (s) | Clarabel status | Max Clarabel KKT error |
-|---|---:|---|---:|---|---:|
-| db-joint-soerensen | 1,478,669 × 1,978,142 | 90 s deadline | 46.220 | NumericalError | — |
-| chainsing-50000-1 | 649,976 × 499,982 | 90 s deadline | 1.605 | verified optimum | `3.85e-09` |
-| db-plate-yield-line | 330,508 × 502,278 | 90 s deadline | 7.419 | Solved, KKT outside tolerance | `1.39e-03` |
-| chainsing-50000-2 | 499,985 × 399,988 | 8 GiB limit | 4.123 | verified optimum | `8.38e-09` |
-| chainsing-50000-3 | 349,991 × 299,992 | 8 GiB limit | 2.698 | AlmostSolved, KKT outside tolerance | `7.21e-08` |
+| Instance | CBF variables × rows | Primal solve / wall (s) | Peak Primal RSS (GiB) | Primal result | Clarabel solve / wall (s) | Clarabel result |
+|---|---:|---:|---:|---|---:|---|
+| db-joint-soerensen | 1,478,669 × 1,978,142 | — / 60 | 2.16 | Timeout | 42.868 / 45.881 | NumericalError |
+| chainsing-50000-1 | 649,976 × 499,982 | **0.088 / 1.632** | 0.50 | Verified 3/3 | 1.642 / 2.649 | Verified 3/3 |
+| chainsing-50000-2 | 499,985 × 399,988 | 0.069 / 1.222 | 0.42 | Verified 3/3 | 4.259 / 5.083 | Verified 3/3 |
+| chainsing-50000-3 | 349,991 × 299,992 | 0.052 / 0.811 | 0.32 | Verified 3/3 | 2.621 / 3.240 | Outside tolerance |
+| db-plate-yield-line | 330,508 × 502,278 | — / 60 | 0.56 | Timeout | 7.082 / 7.958 | Outside tolerance |
 
-Primal loads all five models in 0.12–1.21 s. The reported limits were
-reached during optimization. Profiling `chainsing-50000-3` located the
-bottleneck in the sparse LU factorization. Clarabel setup times and peak
-memory for both solvers are in the [full results](BENCHMARKS.md#pilota-large-socp-mittelmann).
-[Reproduce the pilot](docs/mittelmann.md#large-socp)
-
-On **2026-12-19**, the optional `--wide-kkt` path recognizes the rotated
-epigraphs in all three chainsing instances. It solves a reduced convex
-problem and reconstructs the primal and dual vectors on the original CBF.
-Each solver ran three times in alternating order with one thread.
-Times are medians, RSS is the maximum, and verification uses `1e-8`,
-a 60 s wall limit and an 8 GiB budget per process.
-
-| Instance | Primal solve (s) | Primal wall (s) | Primal RSS (GiB) | Max Primal verification error | Clarabel solve (s) | Verified runs, Primal / Clarabel |
-|---|---:|---:|---:|---:|---:|---:|
-| chainsing-50000-1 | **0.088** | 1.632 | 0.50 | `1.17e-12` | 1.642 | 3/3 · 3/3 |
-| chainsing-50000-2 | 0.069 | 1.222 | 0.42 | `5.33e-13` | 4.259 | 3/3 · 3/3 |
-| chainsing-50000-3 | 0.052 | 0.811 | 0.32 | `2.34e-12` | 2.621 | 3/3 · 0/3 |
-
-[Full results](BENCHMARKS.md#riduzione-degli-epigrafi-ruotati) ·
+[Chainsing measurements](BENCHMARKS.md#riduzione-degli-epigrafi-ruotati) ·
+[Db measurements](BENCHMARKS.md#verifica-delle-istanze-db-entro-60-s) ·
 [Reproduce the comparison](docs/mittelmann.md#wide-cone-augmented-kkt)
 
 ### Public instance sets
 
-#### Large SOCP benchmark
-
-Both solvers verified the original CBF at `1e-8` in all three paired
-runs. The objectives agree within `5.44e-10` relative error.
-
-| Instance | Primal solve (s) | Clarabel solve (s) | Primal / Clarabel wall (s) |
-|---|---:|---:|---:|
-| chainsing-50000-1 | **0.088** | 1.642 | **1.632** / 2.649 |
-
-[Large SOCP results](BENCHMARKS.md#riduzione-degli-epigrafi-ruotati)
+[Mittelmann Large SOCP results](#mittelmann-large-socp)
 
 #### Large QP benchmarks
 
