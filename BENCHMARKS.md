@@ -5,6 +5,22 @@
 > stata ottenuta. La lettura qualitativa sta in
 > `AiWiki/01-Projects/PrimalSolver/Knowledge/Posizionamento-Rispetto-Ai-Solver.md`.
 
+## Verifica SOS2 della issue 37
+
+Misurata il **2026-12-20** con Apple clang 21 a `-O2`. Il test
+`T369` risolve lo stesso modello prima e dopo l'aggiunta della riga
+ridondante `x0 + x1 + x2 >= 0` e controlla obiettivo, stato e supporto.
+
+| Caso | Build precedente | Build corretta | Valore atteso |
+|---|---:|---:|---:|
+| Tre binarie, senza riga | 200 | 200 | 200 |
+| Tre binarie, con riga ridondante | 100 | 200 | 200 |
+| Costi 10, 3, 1 e ordine di inserimento invertito | 10 | 13 | 13 |
+| Due membri non adiacenti fissati a 1 | Dichiarato ottimo | Inammissibile | Inammissibile |
+
+[Issue #37](https://github.com/c-vision/Primal/issues/37) ·
+[Regola di branching SOS](algorithms/mixed_integer_optimization.md#branching-rule)
+
 ## CVXPY end-to-end
 
 Misurato il **2026-12-05** con CVXPY 1.9.4, l'adattatore distribuito in

@@ -31,8 +31,10 @@ solves report feasible incumbents and optimality status.
   and an aggregate bound on free stock. In binary minimax models with
   paired error slacks, a search over binary assignments supplies an incumbent
   and a dual simplex proof can exclude every smaller radius.
+  SOS2 branching preserves adjacent pairs across the weight split.
   [Integer covers](algorithms/mixed_integer_optimization.md#shared-capacity-integer-covers) ·
-  [Binary minimax](algorithms/mixed_integer_optimization.md#binary-minimax-search-and-cutoff-proof)
+  [Binary minimax](algorithms/mixed_integer_optimization.md#binary-minimax-search-and-cutoff-proof) ·
+  [SOS branching](algorithms/mixed_integer_optimization.md#branching-rule)
 - **SOCP** — primal-dual conic interior point with Nesterov–Todd scaling.
   Primal can eliminate rotated epigraphs with one fixed positive member
   per block, including cases with up to four equalities on the tails.

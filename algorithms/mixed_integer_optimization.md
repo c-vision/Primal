@@ -116,8 +116,7 @@ The candidate is chosen in this order (`optimize_mip`):
 
 1. a **semi-continuous or semi-integer** variable with $0 < x_j < l_j$:
    children $x_j = 0$ and $x_j \ge l_j$;
-2. a violated **SOS1/SOS2** set: the members are ordered by weight and split
-   into two sets, each forcing the other side to zero;
+2. a violated **SOS1/SOS2** set, branching on its signed support in weight order;
 3. a fractional **integer** variable. The default is the largest
    $\min(f, 1-f)$ with $f=x_j-\lfloor x_j\rfloor$. At the first 200 nodes
    with at least two candidates, *strong branching* overrides it: the three
@@ -131,6 +130,20 @@ $x_j\ge\lfloor v\rfloor+1$, taking the floor of $v$ itself, not of
 $v+\text{INTHER}$. A value that is integral within the tolerance would
 otherwise produce a child equal to its parent; `T84` and `T95` exercise this.
 A side that is empty or leaves the box unchanged is not created.
+
+For SOS1, one child fixes the first nonzero member to zero. The other
+fixes every other member to zero. For SOS2, let `k` be the rank just after
+the first nonzero member. One child permits support through rank `k`,
+and the other permits support from rank `k` onward. Both keep rank `k`,
+so every adjacent pair remains available in at least one child. Each
+child intersects its zero fixings with the node's bounds. A bound
+excluding zero makes that child infeasible.
+
+For example, three binary members in weight order with equal positive
+costs admit either adjacent pair. Both pairs survive the split at the
+middle member, so maximizing their sum gives two even after adding
+the redundant row `x0 + x1 + x2 >= 0`. T369 verifies this case, a
+unique optimum crossing the split, and a forced non-adjacent pair.
 
 ## The two tolerances
 

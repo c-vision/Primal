@@ -24900,8 +24900,62 @@ static void test_t368(void) {
     close_enough_tol(x[10],1.125,1e-8,"refusal leaves the published buffer intact");
 }
 
+/* T369: adding a redundant row must preserve the SOS2 integer optimum.
+ * The weighted case makes the pair crossing the branch split uniquely best. */
+static void test_t369(void) {
+    cur_name = "T369 SOS2 branch covers adjacent pairs";
+    const double weighted_cost[] = {10,3,1};
+    for (int variant = 0; variant < 3; variant++) {
+        P p;
+        pbegin(&p);
+        PRIMALtask_t t = p.task;
+        check_rc(PRIMAL_appendvars(t,3),PRIMAL_RES_OK,"append SOS2 variables");
+        for (int j = 0; j < 3; j++) {
+            int fixed = variant == 2 && j != 1;
+            PRIMAL_putvartype(t,j,PRIMAL_VAR_TYPE_INT_BIN);
+            PRIMAL_putvarbound(t,j,fixed ? PRIMAL_BK_FX : PRIMAL_BK_RA,fixed ? 1 : 0,1);
+            PRIMAL_putcj(t,j,variant == 1 ? weighted_cost[j] : 100);
+        }
+        PRIMAL_putobjsense(t,PRIMAL_OBJECTIVE_SENSE_MAXIMIZE);
+        int members[] = {0,1,2};
+        double weights[] = {0,1,2};
+        if (variant == 1) {
+            members[0] = 2;
+            members[2] = 0;
+            weights[0] = 2;
+            weights[2] = 0;
+        }
+        check_rc(PRIMAL_appendsos2(t,3,members,weights),PRIMAL_RES_OK,"append SOS2");
+        if (variant == 0) {
+            check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"initial solve");
+            double value = NAN;
+            check_rc(PRIMAL_getprimalobj(t,PRIMAL_SOL_ITG,&value),PRIMAL_RES_OK,"initial objective");
+            close_enough_tol(value,200,1e-8,"initial optimum");
+        }
+        PRIMAL_appendcons(t,1);
+        PRIMAL_putarow(t,0,3,(int[]){0,1,2},(double[]){1,1,1});
+        PRIMAL_putconbound(t,0,PRIMAL_BK_LO,0,0);
+        if (variant == 2) {
+            check_rc(PRIMAL_optimize(t),PRIMAL_RES_ERR_INFEASIBLE,
+                     "forced non-adjacent members are infeasible");
+        } else {
+            check_rc(PRIMAL_optimize(t),PRIMAL_RES_OK,"solve with redundant row");
+            PRIMALsolstae status = PRIMAL_SOL_STA_UNKNOWN;
+            double value = NAN, x[3] = {NAN,NAN,NAN};
+            check_rc(PRIMAL_getsolsta(t,PRIMAL_SOL_ITG,&status),PRIMAL_RES_OK,"solution status");
+            check(status == PRIMAL_SOL_STA_INTEGER_OPTIMAL,"optimality proved");
+            check_rc(PRIMAL_getprimalobj(t,PRIMAL_SOL_ITG,&value),PRIMAL_RES_OK,"objective");
+            close_enough_tol(value,variant ? 13 : 200,1e-8,"correct adjacent-pair optimum");
+            check_rc(PRIMAL_getxx(t,PRIMAL_SOL_ITG,x),PRIMAL_RES_OK,"primal point");
+            check(x[1] == 1 && x[0]+x[2] == 1,"adjacent pair in weight order");
+        }
+        pend(&p);
+    }
+}
+
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
+    test_t369();
     test_t368();
     test_t367();
     test_t366();
