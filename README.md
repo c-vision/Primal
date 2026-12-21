@@ -413,19 +413,20 @@ repeats under the 60 s budget.
 
 ### Mittelmann Large SOCP
 
-Measured on **2026-12-19** on the original CBF instances. Primal uses
-`--wide-kkt` and Clarabel is at version 0.11.1. Each process uses one
-thread, a 60 s wall limit and an 8 GiB RSS budget. Independent verification
-requires `1e-8`. The chainsing rows show medians from three alternating
-runs per solver and the maximum RSS. Each db instance has one run per solver.
+Both solvers run on the original CBF instances with one thread, a 60 s
+wall limit and an 8 GiB RSS budget. Independent verification requires
+`1e-8`. Primal uses `--wide-kkt` and Clarabel is at version 0.11.1.
+The chainsing results are from **2026-12-19** and show medians from three
+alternating runs per solver and the maximum RSS. The db results are from
+**2026-12-20**, with one run per solver and instance.
 
 | Instance | CBF variables × rows | Primal solve / wall (s) | Peak Primal RSS (GiB) | Primal result | Clarabel solve / wall (s) | Clarabel result |
 |---|---:|---:|---:|---|---:|---|
-| db-joint-soerensen | 1,478,669 × 1,978,142 | — / 60 | 2.16 | Timeout | 42.868 / 45.881 | NumericalError |
+| db-joint-soerensen | 1,478,669 × 1,978,142 | — / 60.048 | 2.16 | Timeout | 43.603 / 46.642 | NumericalError |
 | chainsing-50000-1 | 649,976 × 499,982 | **0.088 / 1.632** | 0.50 | Verified 3/3 | 1.642 / 2.649 | Verified 3/3 |
 | chainsing-50000-2 | 499,985 × 399,988 | 0.069 / 1.222 | 0.42 | Verified 3/3 | 4.259 / 5.083 | Verified 3/3 |
 | chainsing-50000-3 | 349,991 × 299,992 | 0.052 / 0.811 | 0.32 | Verified 3/3 | 2.621 / 3.240 | Outside tolerance |
-| db-plate-yield-line | 330,508 × 502,278 | — / 60 | 0.56 | Timeout | 7.082 / 7.958 | Outside tolerance |
+| db-plate-yield-line | 330,508 × 502,278 | — / 60.013 | 0.56 | Timeout | 7.057 / 7.940 | Complementarity outside tolerance |
 
 [Chainsing measurements](BENCHMARKS.md#riduzione-degli-epigrafi-ruotati) ·
 [Db measurements](BENCHMARKS.md#verifica-delle-istanze-db-entro-60-s) ·

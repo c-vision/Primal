@@ -359,21 +359,39 @@ verifica.
 
 ### Verifica delle istanze db entro 60 s
 
-Misurata il **2026-12-19** su Apple M5 Max con Apple clang 21 a `-O2`,
-Primal al commit `ccfd6aa` e Clarabel 0.11.1. Una prova per solver e
+Misurata il **2026-12-20** su Apple M5 Max con Apple clang 21 a `-O2`,
+Primal al commit `714cac5` e Clarabel 0.11.1. Una prova per solver e
 istanza sul CBF originale, un thread, 60 s nel solver e di parete,
 8 GiB per processo. Il runner usa `--wide-kkt` per Primal e verifica
 gli errori scalati a `1e-8`.
 
 | Istanza | Solver | Esito | Solve (s) | Parete (s) | Picco RSS (GiB) | Errore massimo di verifica |
 |---|---|---|---:|---:|---:|---:|
-| db-joint-soerensen | Primal | Timeout in solve | — | 60.043 | 2.16 | — |
-| db-joint-soerensen | Clarabel | NumericalError | 42.868 | 45.881 | 3.58 | — |
-| db-plate-yield-line | Primal | Timeout in solve | — | 60.007 | 0.56 | — |
-| db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.082 | 7.958 | 0.90 | `1.39e-03` |
+| db-joint-soerensen | Primal | Timeout in solve | — | 60.048 | 2.16 | — |
+| db-joint-soerensen | Clarabel | NumericalError | 43.603 | 46.642 | 3.58 | — |
+| db-plate-yield-line | Primal | Timeout in solve | — | 60.013 | 0.56 | — |
+| db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.057 | 7.940 | 0.90 | `1.39e-03` |
 
 Per riprodurre le prove, usare `--cases db-joint-soerensen db-plate-yield-line`
 e `--runs 1` nel comando del [protocollo di verifica](docs/mittelmann.md#wide-cone-augmented-kkt).
+
+#### Profilo sperimentale del KKT sparso
+
+Su `db-joint-soerensen`, dopo aver sostituito le variabili definite da
+equazioni affini, il KKT aumentato ha 3.289.139 righe e 9.157.708
+coefficienti nel triangolo superiore. Nello stesso prototipo, contare
+i vicini distinti nel grafo quoziente ha ridotto i coefficienti di `L`
+da 98.741.607 a 18.863.005 e il tempo CPU della prima fattorizzazione da
+42,855 s a 0,407 s. Il solve avanzava quindi oltre la prima iterazione.
+Con la metrica dei coni di dimensione tre in coordinate spettrali,
+all'iterazione 83 il gap interno era `2.15e-3` e la complementarità
+`7.95e-2`. La prova ha raggiunto il limite di 60 s con 3,70 GiB di RSS.
+
+Su `db-plate-yield-line`, le sostituzioni lasciano uguaglianze omogenee
+e un punto iniziale strettamente ammissibile. Una barriera primale ha
+raggiunto un gap interno di `8.47e-5` prima del limite di 60 s. I dati
+di questo profilo provengono da prototipi separati. Per entrambe le
+istanze l'ottimo resta da verificare a `1e-8` sul CBF originale.
 
 ## Pilota QP Mittelmann
 
