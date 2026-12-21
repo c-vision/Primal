@@ -359,18 +359,18 @@ verifica.
 
 ### Verifica delle istanze db entro 60 s
 
-Misurata il **2026-12-20** su Apple M5 Max con Apple clang 21 a `-O2`,
-Primal al commit `714cac5` e Clarabel 0.11.1. Una prova per solver e
+Misurata il **2026-12-21** su Apple M5 Max con Apple clang 21 a `-O2`,
+Primal al commit `766577a` e Clarabel 0.11.1. Una prova per solver e
 istanza sul CBF originale, un thread, 60 s nel solver e di parete,
 8 GiB per processo. Il runner usa `--wide-kkt` per Primal e verifica
 gli errori scalati a `1e-8`.
 
 | Istanza | Solver | Esito | Solve (s) | Parete (s) | Picco RSS (GiB) | Errore massimo di verifica |
 |---|---|---|---:|---:|---:|---:|
-| db-joint-soerensen | Primal | Timeout in solve | — | 60.048 | 2.16 | — |
-| db-joint-soerensen | Clarabel | NumericalError | 43.603 | 46.642 | 3.58 | — |
+| db-joint-soerensen | Primal | Timeout in solve | — | 60.051 | 2.16 | — |
+| db-joint-soerensen | Clarabel | NumericalError | 44.079 | 47.369 | 3.58 | — |
 | db-plate-yield-line | Primal | Timeout in solve | — | 60.013 | 0.56 | — |
-| db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.057 | 7.940 | 0.90 | `1.39e-03` |
+| db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.155 | 8.014 | 0.90 | `1.39e-03` |
 
 Per riprodurre le prove, usare `--cases db-joint-soerensen db-plate-yield-line`
 e `--runs 1` nel comando del [protocollo di verifica](docs/mittelmann.md#wide-cone-augmented-kkt).
@@ -392,6 +392,27 @@ e un punto iniziale strettamente ammissibile. Una barriera primale ha
 raggiunto un gap interno di `8.47e-5` prima del limite di 60 s. I dati
 di questo profilo provengono da prototipi separati. Per entrambe le
 istanze l'ottimo resta da verificare a `1e-8` sul CBF originale.
+
+Il **2026-12-21** la rifinitura semiliscia ha usato
+l'equazione `z = Π_K(z − s)` sul punto omogeneo rinormalizzato. Su
+`db-joint-soerensen` la proiezione esatta ha prodotto un primo sistema
+di Newton con residuo `9.22e-6` dopo il raffinamento. La proiezione
+liscia, con lo stesso ordinamento LDL, ha ridotto la norma delle
+equazioni da `2.03e-2` a `5.92e-4` e la complementarità interna da
+`0.794` a `0.0594`. Il gap interno è aumentato fino a `0.447`.
+
+Su `db-plate-yield-line` la stessa rifinitura ha raggiunto
+complementarità interna `1.16e-5` e gap `5.99e-4` in 42,673 s
+di solve con 0,89 GiB di RSS. I due coni ruotati di ogni coppia
+hanno teste di somma costante. Tutte le 36.723 coordinate di traccia
+intervengono nelle uguaglianze del modello. Fissarle al centro delle
+coppie restringerebbe l'insieme ammissibile.
+Calcolare direttamente la variazione della barriera ha confermato
+che i passi finali erano già pieni. Dopo 60 s il parametro di barriera
+era ancora `1.36e-10`, lo stesso livello del prototipo precedente.
+Con una regolarizzazione proporzionale al parametro di barriera,
+318 fattorizzazioni hanno richiesto un nuovo tentativo a `1e-7`.
+La prova si è fermata allo stesso livello di barriera entro 60 s.
 
 ## Pilota QP Mittelmann
 
