@@ -359,18 +359,18 @@ verifica.
 
 ### Verifica delle istanze db entro 60 s
 
-Misurata il **2026-12-21** su Apple M5 Max con Apple clang 21 a `-O2`,
-Primal al commit `766577a` e Clarabel 0.11.1. Una prova per solver e
+Misurata il **2026-12-22** su Apple M5 Max con Apple clang 21 a `-O2`,
+Primal al commit `875044d` e Clarabel 0.11.1. Una prova per solver e
 istanza sul CBF originale, un thread, 60 s nel solver e di parete,
 8 GiB per processo. Il runner usa `--wide-kkt` per Primal e verifica
 gli errori scalati a `1e-8`.
 
 | Istanza | Solver | Esito | Solve (s) | Parete (s) | Picco RSS (GiB) | Errore massimo di verifica |
 |---|---|---|---:|---:|---:|---:|
-| db-joint-soerensen | Primal | Timeout in solve | — | 60.051 | 2.16 | — |
-| db-joint-soerensen | Clarabel | NumericalError | 44.079 | 47.369 | 3.58 | — |
-| db-plate-yield-line | Primal | Timeout in solve | — | 60.013 | 0.56 | — |
-| db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.155 | 8.014 | 0.90 | `1.39e-03` |
+| db-joint-soerensen | Primal | Timeout in solve | — | 60.056 | 2.16 | — |
+| db-joint-soerensen | Clarabel | NumericalError | 42.125 | 45.171 | 3.58 | — |
+| db-plate-yield-line | Primal | Timeout in solve | — | 60.015 | 0.56 | — |
+| db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.192 | 8.095 | 0.90 | `1.39e-03` |
 
 Per riprodurre le prove, usare `--cases db-joint-soerensen db-plate-yield-line`
 e `--runs 1` nel comando del [protocollo di verifica](docs/mittelmann.md#wide-cone-augmented-kkt).
@@ -413,6 +413,34 @@ era ancora `1.36e-10`, lo stesso livello del prototipo precedente.
 Con una regolarizzazione proporzionale al parametro di barriera,
 318 fattorizzazioni hanno richiesto un nuovo tentativo a `1e-7`.
 La prova si è fermata allo stesso livello di barriera entro 60 s.
+
+#### Pivot a blocchi e regolarizzazione
+
+Su `db-joint-soerensen`, ridurre lo shift uniforme da `1e-7` a
+`1e-12` ha fatto emergere una cancellazione nel fattore LDL. Il
+primo pivot rifiutato valeva `−1.22e-4` a fronte di contributi di
+modulo complessivo `2e12`. Il prototipo successivo accoppia le
+colonne primali con le righe delle uguaglianze o dei coni, ordina
+il grafo contratto e fattorizza le coppie come pivot `2×2`. Il
+matching con cammini aumentanti ha accoppiato tutte le 1.248.749
+colonne primali del modello ridotto. A `1e-12` i primi otto fattori
+sono stati accettati. Un pivot `2×2` ha poi perso l'inerzia attesa.
+Un pavimento applicato solo ai pivot duali scalari ha modificato
+165 pivot per fattore nelle prime nove iterazioni. I moltiplicatori
+più grandi di `L` sono rimasti vicini a `1e12`, anche usando
+coordinate di cono fisse.
+
+Su `db-plate-yield-line` il fattore a blocchi ha lavorato fino a
+uno shift di `1.36e-10`, con un pavimento applicato localmente.
+Dopo 60 s il gap interno era ancora `0.272`. Eliminare le variabili
+di cono dal sistema Newton ha ridotto la dimensione del KKT da
+392.110 a 171.772. Il gap interno minimo è sceso da `8.47e-5`
+a `1.35e-5`, con un picco RSS di 0,79 GiB. La rifinitura proiettata
+avviata da un punto centrato della barriera ha raggiunto un gap
+interno di `4.18e-6` e una complementarità di `5.20e-8`.
+Una transizione più rapida tra i livelli di barriera ha portato
+queste misure a `4.15e-6` e `7.69e-9` entro 60 s, con un picco RSS
+di 0,99 GiB. L'ottimo resta da verificare sul CBF originale.
 
 ## Pilota QP Mittelmann
 
