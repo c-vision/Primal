@@ -359,9 +359,11 @@ verifica.
 
 ### Verifica delle istanze db entro 60 s
 
-Misurata il **2026-12-22** su Apple M5 Max con Apple clang 21 a `-O2`,
-Primal al commit `875044d` e Clarabel 0.11.1. Una prova per solver e
-istanza sul CBF originale, un thread, 60 s nel solver e di parete,
+Misurata il **2026-12-22** su Apple M5 Max con Apple clang 21 a `-O2`
+e Clarabel 0.11.1. I commit Primal `875044d` per `db-joint-soerensen`
+e `639bfe9` per `db-plate-yield-line` hanno gli stessi sorgenti del
+solver. Una prova per solver e istanza sul CBF originale, un thread,
+60 s nel solver e di parete,
 8 GiB per processo. Il runner usa `--wide-kkt` per Primal e verifica
 gli errori scalati a `1e-8`.
 
@@ -369,8 +371,8 @@ gli errori scalati a `1e-8`.
 |---|---|---|---:|---:|---:|---:|
 | db-joint-soerensen | Primal | Timeout in solve | — | 60.056 | 2.16 | — |
 | db-joint-soerensen | Clarabel | NumericalError | 42.125 | 45.171 | 3.58 | — |
-| db-plate-yield-line | Primal | Timeout in solve | — | 60.015 | 0.56 | — |
-| db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.192 | 8.095 | 0.90 | `1.39e-03` |
+| db-plate-yield-line | Primal | Timeout in solve | — | 60.012 | 0.56 | — |
+| db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.111 | 7.991 | 0.90 | `1.39e-03` |
 
 Per riprodurre le prove, usare `--cases db-joint-soerensen db-plate-yield-line`
 e `--runs 1` nel comando del [protocollo di verifica](docs/mittelmann.md#wide-cone-augmented-kkt).
@@ -441,6 +443,32 @@ interno di `4.18e-6` e una complementarità di `5.20e-8`.
 Una transizione più rapida tra i livelli di barriera ha portato
 queste misure a `4.15e-6` e `7.69e-9` entro 60 s, con un picco RSS
 di 0,99 GiB. L'ottimo resta da verificare sul CBF originale.
+
+#### Ricostruzione duale per coppie su db-plate-yield-line
+
+Il predittore tangente per la transizione di barriera ha anticipato
+la rifinitura. Al limite di 60 s, la rifinitura riportava un gap
+interno di `3.25e-6` e una complementarità di `5.04e-9`, con
+0,99 GiB di RSS. Il termine di stazionarietà pesato dal punto
+primale contribuiva per `−3.26e-6` al gap firmato. La violazione
+primale di cono nel modello ridotto era `1.92e-7` prima della
+normalizzazione.
+
+Per ogni coppia di coni, la ricostruzione duale usa la funzione di
+supporto della regione locale `|t| + hypot(u,v) <= R`. Dopo aver
+normalizzato il moltiplicatore della colonna di carico, questa
+ricostruzione ha ridotto il residuo di stazionarietà a `1.6e-15`.
+Il gap con i moltiplicatori ricostruiti era `1.37e-5`.
+
+Mantenendo il punto all'interno dei coni e passando dal KKT
+condensato a quello aumentato negli ultimi stadi, il gap
+diretto è sceso a `4.35e-10`, con residui interni primale
+`1.16e-13` e duale `4.51e-10`. A quel punto il parametro di
+barriera `5.62e-13` teneva ancora la complementarità aggregata
+intorno a `3.3e-8`. Il miglior gap dopo la ricostruzione duale
+era `2.14e-6`. Il prototipo ha raggiunto il limite di 60 s con
+0,97 GiB di RSS. Il CBF originale resta senza un ottimo verificato
+entro il budget.
 
 ## Pilota QP Mittelmann
 
