@@ -351,6 +351,10 @@ observations × features.
 | 40×8 | **0.025** | 0.457 | 0.05× |
 | 80×12 | **0.042** | 2.195 | 0.02× |
 
+Bold marks the faster solver. **Summary:** Primal is faster on all 3 sizes
+(11× to 52×), on small instances only; Primal times cover `PRIMAL_optimize`
+and Clarabel times include solver construction.
+
 Measured on 2026-11-19 with `bench/pexp_bench.py --runs 21` (one interleaved
 series; each cell is the median of 21 solves).
 `bench/pexp_bench.c` generates the instances from a fixed seed. The runner
@@ -391,6 +395,11 @@ runner checks every objective against the Clarabel reference at `1e-6`.
 | Mixed | 40 | **0.028** | 0.353 | 0.08× |
 | Mixed | 80 | **0.040** | 0.826 | 0.05× |
 
+Bold marks the faster solver. **Summary:** Primal is faster in all 12 cells
+(5× to 25×); the gap widens with the number of blocks. The instances are
+small, Primal runs at `1e-8` and Clarabel at `1e-9`, and every objective
+agrees with the Clarabel reference at `1e-6`.
+
 The [matrix benchmark](bench/pexp_matrix.py) generates the instances and
 checks objective agreement. [Detailed measurements](BENCHMARKS.md#matrice-soc-exp)
 include solver routes and iteration counts.
@@ -424,10 +433,18 @@ instance.
 | Instance | CBF variables × rows | Primal solve / wall (s) | Peak Primal RSS (GiB) | Primal result | Clarabel solve / wall (s) | Clarabel result |
 |---|---:|---:|---:|---|---:|---|
 | db-joint-soerensen | 1,478,669 × 1,978,142 | — / 60.056 | 2.16 | Timeout | 42.125 / 45.171 | NumericalError |
-| chainsing-50000-1 | 649,976 × 499,982 | **0.088 / 1.632** | 0.50 | Verified 3/3 | 1.642 / 2.649 | Verified 3/3 |
-| chainsing-50000-2 | 499,985 × 399,988 | 0.069 / 1.222 | 0.42 | Verified 3/3 | 4.259 / 5.083 | Verified 3/3 |
-| chainsing-50000-3 | 349,991 × 299,992 | 0.052 / 0.811 | 0.32 | Verified 3/3 | 2.621 / 3.240 | Outside tolerance |
-| db-plate-yield-line | 330,508 × 502,278 | 48.654 / 49.653 | 0.91 | Verified 1/1 | 7.111 / 7.991 | Complementarity outside tolerance |
+| chainsing-50000-1 | 649,976 × 499,982 | **0.088 / 1.632** | 0.50 | **Verified 3/3** | 1.642 / 2.649 | Verified 3/3 |
+| chainsing-50000-2 | 499,985 × 399,988 | **0.069 / 1.222** | 0.42 | **Verified 3/3** | 4.259 / 5.083 | Verified 3/3 |
+| chainsing-50000-3 | 349,991 × 299,992 | **0.052 / 0.811** | 0.32 | **Verified 3/3** | 2.621 / 3.240 | Outside tolerance |
+| db-plate-yield-line | 330,508 × 502,278 | 48.654 / 49.653 | 0.91 | **Verified 1/1** | 7.111 / 7.991 | Complementarity outside tolerance |
+
+Bold marks the winner of each row: a verified result beats a failed one, and
+among verified results the faster solve wins. db-joint-soerensen has no winner.
+
+**Summary:** Primal wins 4 of 5 instances (all three chainsing cases and
+db-plate-yield-line, where Clarabel fails the `1e-8` check); neither solver
+solves db-joint-soerensen. Clarabel is faster on db-plate-yield-line (7.1 s
+against 48.7 s) but its result is not verified.
 
 [Chainsing measurements](BENCHMARKS.md#riduzione-degli-epigrafi-ruotati) ·
 [Db measurements](BENCHMARKS.md#verifica-delle-istanze-db-entro-60-s) ·
