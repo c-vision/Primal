@@ -17,6 +17,7 @@
  */
 
 /* linalg.c - dense linear algebra for primal */
+#include <stdint.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1430,7 +1431,7 @@ static void degree_heap_fix(int *heap, int *pos, const int *degree, int count, i
  * graph. Store that neighbourhood once and keep references in each
  * adjacent column. Degrees are upper bounds from the active cliques.
  * This avoids explicit edge-by-edge fill during ordering. */
-static int *sym_quotient_order(int n, const int *Ap, const int *Ai)
+static int *sym_quotient_order(int n, const int *Ap, const int *Ai, int count_distinct)
 {
     int **adj = calloc((size_t)n, sizeof(*adj));
     int *degree = calloc((size_t)n, sizeof(*degree));
@@ -1438,11 +1439,13 @@ static int *sym_quotient_order(int n, const int *Ap, const int *Ai)
     int *capacity = calloc((size_t)n, sizeof(*capacity));
     int *element_size = calloc((size_t)n, sizeof(*element_size));
     int *marked = calloc((size_t)n, sizeof(*marked));
+    uint32_t *seen = count_distinct ? calloc((size_t)n, sizeof(*seen)) : NULL;
+    uint32_t tag=0;
     int *neighbors = malloc((size_t)n*sizeof(*neighbors));
     int *perm = malloc((size_t)n*sizeof(*perm));
     int *heap = n > 4096 ? malloc(2 * (size_t)n * sizeof(*heap)) : NULL;
     int *pos = heap ? heap + n : NULL;
-    int ok = adj && degree && length && capacity && element_size && marked && neighbors && perm;
+    int ok = adj && degree && length && capacity && element_size && marked && neighbors && perm && (!count_distinct || seen);
     if (!ok) goto done;
     for (int j = 0; j < n && ok; j++) for (int p = Ap[j]; p < Ap[j+1]; p++) {
         int i = Ai[p];
@@ -1501,15 +1504,34 @@ static int *sym_quotient_order(int n, const int *Ap, const int *Ai)
         for (int j = 0; j < count; j++) {
             int u = neighbors[j], keep = 0;
             long long estimate = count - 1;
+            int exact = count_distinct && count < 512;
+            if(count_distinct && ++tag==0) {memset(seen,0,(size_t)n*sizeof(*seen)); tag=1;}
             for (int p = 0; p < length[u]; p++) {
                 int item = adj[u][p];
                 if (item >= 0) {
                     if (degree[item] < 0 || marked[item] == stamp) continue;
-                    estimate++;
+                    if (!count_distinct) estimate++;
+                    else if (seen[item] != tag) { seen[item] = tag; estimate++; }
                 } else {
                     int e = -item - 1;
                     if (element_size[e] == 0) continue;
-                    estimate += element_size[e] - 1;
+                    /* Small fronts can count distinct external neighbors.
+                     * Large fronts retain the linear-cost degree estimate. */
+                    if (exact && element_size[e] < 512) {
+                        int external=0;
+                        for(int v2=0;v2<element_size[e];v2++) {
+                            int w=adj[e][v2];
+                            if(marked[w]==stamp)continue;
+                            external++;
+                            if(seen[w]!=tag){seen[w]=tag;estimate++;}
+                        }
+                        if(!external) {
+                            element_size[e]=0;
+                            free(adj[e]);
+                            adj[e]=NULL;
+                            continue;
+                        }
+                    } else estimate += element_size[e] - 1;
                 }
                 adj[u][keep++] = item;
             }
@@ -1525,7 +1547,7 @@ static int *sym_quotient_order(int n, const int *Ap, const int *Ai)
 done:
     if (adj) for (int j = 0; j < n; j++) free(adj[j]);
     free(adj); free(degree); free(length); free(capacity);
-    free(element_size); free(marked); free(neighbors); free(heap);
+    free(seen);free(element_size); free(marked); free(neighbors); free(heap);
     if (!ok) { free(perm); return NULL; }
     return perm;
 }
@@ -1549,7 +1571,7 @@ void spqd_free(SpQd *F) {
 }
 
 static SpQd *spqd_build(int n, const int *Ap, const int *Ai, const int *sign,
-                        int large, int tail) {
+                        int large, int tail, int count_distinct) {
     if (n <= 0 || tail<0 || tail>=n || !Ap || !Ai || !sign || Ap[0] != 0) return NULL;
     for (int j = 0; j < n; j++) {
         if (Ap[j+1] < Ap[j] || (sign[j] != 1 && sign[j] != -1)) return NULL;
@@ -1563,7 +1585,7 @@ static SpQd *spqd_build(int n, const int *Ap, const int *Ai, const int *sign,
     SpQd *F = (SpQd *)calloc(1, sizeof(*F));
     if (!F) return NULL;
     F->n = n; F->nz = Ap[n];
-    F->perm = large ? sym_quotient_order(n-tail, Ap, Ai) : sym_amd_order(n, Ap, Ai);
+    F->perm = large ? sym_quotient_order(n-tail, Ap, Ai, count_distinct) : sym_amd_order(n, Ap, Ai);
     if(F->perm&&tail) {
         int *full=realloc(F->perm,(size_t)n*sizeof(*full));
         if(!full){spqd_free(F);return NULL;}
@@ -1665,15 +1687,19 @@ static SpQd *spqd_build(int n, const int *Ap, const int *Ai, const int *sign,
 }
 
 SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign) {
-    return spqd_build(n, Ap, Ai, sign, 0, 0);
+    return spqd_build(n, Ap, Ai, sign, 0, 0, 0);
 }
 
 SpQd *spqd_analyze_large(int n, const int *Ap, const int *Ai, const int *sign) {
-    return spqd_build(n, Ap, Ai, sign, 1, 0);
+    return spqd_build(n, Ap, Ai, sign, 1, 0, 0);
 }
 
 SpQd *spqd_analyze_tail(int n,int tail,const int *Ap,const int *Ai,const int *sign) {
-    return spqd_build(n,Ap,Ai,sign,1,tail);
+    return spqd_build(n,Ap,Ai,sign,1,tail,0);
+}
+
+SpQd *spqd_analyze_distinct(int n, const int *Ap, const int *Ai, const int *sign) {
+    return spqd_build(n, Ap, Ai, sign, 1, 0, 1);
 }
 
 static int spqd_factor_impl(SpQd *F, const double *Ax, double regularization, int equilibrate) {
