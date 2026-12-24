@@ -796,6 +796,9 @@ static int tri3_to_csc(int ncol,const Tri3*t,int **op,int **oi,double **ov){
 
 struct SocpKkt {
     int N, original_N, cone_base, ncones, ready;
+    double regularization, forcing;   /* 0: the built-in factor shift / 1e-8 solve gate */
+    const SpMat *G;                   /* borrowed by the SOC3 spectral rows */
+    double *frame;                    /* 5 numbers per SOC3: axis, eigenvalue weights, rho (NULL: no frame) */
     int *wide_aux;
     int *ap, *ai, *slotcone, *slotcol, *off, *dim;
     unsigned char *diagonal;
@@ -807,11 +810,11 @@ void socp_kkt_free(SocpKkt *F) {
     if (!F) return;
     free(F->ap); free(F->ai); free(F->slotcone); free(F->slotcol);
     free(F->off); free(F->dim); free(F->diagonal); free(F->wide_aux); free(F->ax); free(F->b); free(F->x); free(F->res);
-    free(F->spill); spqd_free(F->factor); free(F);
+    free(F->frame); free(F->spill); spqd_free(F->factor); free(F);
 }
 
 static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
-                                  const SocpCone *cones, const SpMat *G, int large) {
+                                  const SocpCone *cones, const SpMat *G, int large, int spectral) {
     int K = 0;
     for (int k = 0; k < ncones; k++) K += cones[k].nmem;
     int original_N = n+p+K, extra = 0;
@@ -824,6 +827,7 @@ static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
     int *sign = (int *)malloc((size_t)N*sizeof(int));
     if (!F || !sign) { free(F); free(sign); return NULL; }
     F->N = N; F->original_N = original_N; F->cone_base = n+p; F->ncones = ncones;
+    F->G = G;
     F->wide_aux = malloc((size_t)(ncones>0?ncones:1)*sizeof(*F->wide_aux));
     F->off = (int *)malloc((size_t)(ncones > 0 ? ncones : 1)*sizeof(int));
     F->dim = (int *)malloc((size_t)(ncones > 0 ? ncones : 1)*sizeof(int));
@@ -839,8 +843,24 @@ static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
     }
     for (int i = 0; i < p; i++) for (int q = E->rp[i]; q < E->rp[i+1]; q++)
         if (tri3_add(&tri, E->ri[q], n+i, E->rv[q])) goto fail;
-    for (int i = 0; i < K; i++) for (int q = G->rp[i]; q < G->rp[i+1]; q++)
-        if (tri3_add(&tri, G->ri[q], n+p+i, -G->rv[q])) goto fail;
+    if (spectral) {
+        /* Every cone is a Lorentz cone of dimension three: its three rows are
+         * coupled through the G columns of all three coordinates, and the cone
+         * diagonal is rewritten in the Jordan frame at each factorization. */
+        F->frame = calloc((size_t)5*ncones, sizeof(*F->frame));
+        if (!F->frame) goto fail;
+        for (int k = 0, o = 0; k < ncones; k++, o += 3) {
+            F->frame[5*k] = 1;
+            F->frame[5*k+2] = F->frame[5*k+3] = F->frame[5*k+4] = 1;
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    for (int q = G->rp[o+j]; q < G->rp[o+j+1]; q++)
+                        if (tri3_add(&tri, G->ri[q], n+p+o+i, 0)) goto fail;
+        }
+    } else {
+        for (int i = 0; i < K; i++) for (int q = G->rp[i]; q < G->rp[i+1]; q++)
+            if (tri3_add(&tri, G->ri[q], n+p+i, -G->rv[q])) goto fail;
+    }
     int off = 0, aux = original_N;
     for (int k = 0; k < ncones; k++) {
         int d = cones[k].nmem; F->off[k] = off; F->dim[k] = d;
@@ -851,7 +871,7 @@ static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
             for(int j=0;j<2;j++)for(int i=0;i<d;i++)
                 if(tri3_add(&tri,n+p+off+i,aux+j,0.0))goto fail;
             aux+=2;
-        } else if (!F->diagonal[k])
+        } else if (!F->diagonal[k] && !spectral)
             for (int j = 0; j < d; j++) for (int i = 0; i < j; i++)
                 if (tri3_add(&tri, n+p+off+i, n+p+off+j, 0.0)) goto fail;
         off += d;
@@ -887,7 +907,8 @@ static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
             }
         }
     }
-    F->factor = large ? spqd_analyze_tail(N, extra, F->ap, F->ai, sign)
+    F->factor = large ? (spectral && extra==0 ? spqd_analyze_amd(N, F->ap, F->ai, sign)
+                                              : spqd_analyze_tail(N, extra, F->ap, F->ai, sign))
                       : spqd_analyze(N, F->ap, F->ai, sign);
     if (!F->factor) goto fail;
     free(sign); free(tri.r); free(tri.c); free(tri.v);
@@ -909,7 +930,7 @@ SocpKkt *socp_kkt_create(int n, int p, const double *E, int ncones,
     if (spmat_init(&SE, E, p, n) || spmat_init(&SG, G, K, n)) {
         spmat_free(&SE); spmat_free(&SG); return NULL;
     }
-    SocpKkt *F = socp_kkt_create_sp(n, p, &SE, ncones, cones, &SG, 0);
+    SocpKkt *F = socp_kkt_create_sp(n, p, &SE, ncones, cones, &SG, 0, 0);
     spmat_free(&SE); spmat_free(&SG); return F;
 }
 
@@ -929,15 +950,67 @@ int socp_kkt_update(SocpKkt *F, const double *blocks, int stride) {
     return F->ready ? 0 : -1;
 }
 
+/* Jordan frame of a Lorentz cone of dimension three: the axis (f[0], f[1]) of
+ * the scaling point turns the cone diagonal into three positive weights,
+ * (w0+r)^2, (rho/(w0+r))^2 and rho, so that the KKT block of a cone is
+ * diagonal in the frame and its coupling to the G columns is three
+ * independent entries. */
+static void qd_frame_forward(const double *f,double *v) {
+    double head=v[0],u=f[0]*v[1]+f[1]*v[2];
+    v[2]=f[0]*v[2]-f[1]*v[1];
+    const double root=1/sqrt(2.);
+    v[0]=(head+u)*root;
+    v[1]=(head-u)*root;
+}
+static void qd_frame_back(const double *f,double *v) {
+    const double root=1/sqrt(2.);
+    double head=(v[0]+v[1])*root,u=(v[0]-v[1])*root;
+    v[0]=head;
+    v[1]=f[0]*u-f[1]*v[2];
+    v[2]=f[1]*u+f[0]*v[2];
+}
+static void qd_update_frame(SocpKkt *F,const double *w,int k,double rho) {
+    double *f=F->frame+5*k,r=hypot(w[1],w[2]);
+    f[0]=r?w[1]/r:1; f[1]=r?w[2]/r:0;
+    double big=w[0]+r;
+    f[2]=big*big;
+    double small=rho/big;
+    f[3]=small*small;
+    f[4]=rho;
+}
+static void qd_spectral_rows(SocpKkt *F) {
+    for(int k=0;k<F->ncones;k++) {
+        int o=F->off[k];
+        const double *f=F->frame+5*k;
+        for(int i=0;i<3;i++) {
+            int column=F->cone_base+o+i;
+            for(int p=F->ap[column];p<F->ap[column+1];p++) {
+                int j=F->ai[p];
+                if(j==column)F->ax[p]=-f[2+i];
+                else {
+                    double v[3]={0};
+                    for(int l=0;l<3;l++)for(int q=F->G->rp[o+l];q<F->G->rp[o+l+1];q++)
+                        if(F->G->ri[q]==j)v[l]-=F->G->rv[q];
+                    qd_frame_forward(f,v);
+                    F->ax[p]=v[i];
+                }
+            }
+        }
+    }
+}
+
 /* One entry per orthant coordinate, and a full small matrix per SOC. */
 static int socp_kkt_update_packed(SocpKkt *F, const double *blocks, const size_t *offset) {
     for (int q = 0; q < F->ap[F->N]; q++) {
         int k = F->slotcone[q];
         if (k >= 0) F->ax[q] = -blocks[offset[k]+F->slotcol[q]];
     }
-    double reg=F->N>=100000 ? 1e-12 : 1e-10;
+    if(F->frame)qd_spectral_rows(F);
+    double reg=F->frame ? (F->regularization>0 ? F->regularization : 1e-9)
+                        : F->N>=100000 ? 1e-12 : 1e-10;
     F->ready=spqd_factor(F->factor,F->ax,reg)==0;
-    if(!F->ready&&reg<1e-10)F->ready=spqd_factor(F->factor,F->ax,1e-10)==0;
+    if(!F->ready&&F->frame)F->ready=spqd_factor(F->factor,F->ax,1e-7)==0;
+    else if(!F->ready&&reg<1e-10)F->ready=spqd_factor(F->factor,F->ax,1e-10)==0;
     return F->ready ? 0 : -1;
 }
 
@@ -1098,17 +1171,22 @@ static int socp_kkt_solve_small(SocpKkt *F, double *rhs) {
 int socp_kkt_solve(SocpKkt *F, double *rhs) {
     if (!F || !F->ready || !rhs) return -1;
     int N = F->N;
-    if (N == F->original_N) return socp_kkt_solve_small(F,rhs);
+    if (N == F->original_N && F->forcing == 0) return socp_kkt_solve_small(F,rhs);
     int core=F->original_N;
     for (int j = 0; j < core; j++) if (!isfinite(rhs[j])) return -1;
     memcpy(F->b, rhs, (size_t)core*sizeof(double));
     memset(F->b+core,0,(size_t)(N-core)*sizeof(double));
+    if (F->frame)
+        for (int k=0; k<F->ncones; k++) qd_frame_forward(F->frame+5*k,F->b+F->cone_base+F->off[k]);
     memcpy(F->x, F->b, (size_t)N*sizeof(double));
     if (spqd_solve(F->factor, F->x)) return -1;
     double norm = 1.0+maxabs(F->b, N), prev = INFINITY;
     double *spill = F->spill;
     int rc=-1;
-    const double acc_target=1e-11,acc_gate=1e-8;
+    /* A caller that sets `forcing` states the accuracy its Newton steps need;
+     * the default is the gate every other user of this solve has always had. */
+    const double acc_gate=F->forcing ? F->forcing : 1e-8;
+    const double acc_target=acc_gate>1e-8 ? 0.5*acc_gate : 1e-11;
     for (int round = 0; round < 5; round++) {
         double err=qd_residual(F,spill)/norm;
         rc=0;
@@ -1126,7 +1204,11 @@ int socp_kkt_solve(SocpKkt *F, double *rhs) {
         if(spqd_solve(F->factor,F->res))break;
         for(int j=0;j<N;j++)F->x[j]+=F->res[j];
     }
-    if(!rc)memcpy(rhs,F->x,(size_t)core*sizeof(*rhs));
+    if(!rc) {
+        memcpy(rhs,F->x,(size_t)core*sizeof(*rhs));
+        if (F->frame)
+            for (int k=0; k<F->ncones; k++) qd_frame_back(F->frame+5*k,rhs+F->cone_base+F->off[k]);
+    }
     return rc;
 }
 
@@ -2111,6 +2193,14 @@ int socp_solve_sparse_csr_budget(int n,int p,const SocpCsr *E,const double *d,co
      * Only the bordered KKT needs a large Lorentz block. */
     if(experimental && socp_reduce_epigraphs(n,p,E,d,c,ncones,cones,G,h,
                                             tol_gap,tol_feas,max_iter,x,y,lam,budget)) return OPT_OK;
+    /* Homogeneous models made of reflected pairs of three-dimensional Lorentz
+     * cones: a path-following barrier on a condensed Newton system, with the
+     * dual rebuilt on the active face.  It declines (OPT_SINGULAR) at once
+     * when the structure is absent and the generic path below takes over. */
+    if(experimental && p>=1000 && (size_t)n+p+G->rows>=100000) {
+        int paired=socp_solve_paired_csr(E,d,c,ncones,cones,G,h,tol_gap,tol_feas,max_iter,x,y,lam,budget);
+        if(paired==OPT_OK)return OPT_OK;
+    }
     int wide=0;
     if(experimental && p>=1000 && (size_t)n+p+G->rows>=100000) {
         for(int k=0;k<ncones;k++) if(cones[k].type!=0 && cones[k].nmem>NT_MAXK) wide++;
@@ -2337,7 +2427,7 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
     for(int k=0;k<ncones;k++)
         if(!large_qd&&cones[k].type!=0&&cones[k].nmem>NT_MAXK) qd_enabled=0;
     if(qd_enabled){
-        qd=socp_kkt_create_sp(n,p,&SE,ncones,cones,&SG,large_qd);
+        qd=socp_kkt_create_sp(n,p,&SE,ncones,cones,&SG,large_qd,0);
         if(qd) Qw=malloc((qoff[ncones]>0?qoff[ncones]:1)*sizeof(*Qw));
         if(!qd||!Qw) qd_enabled=0; /* existing engine remains available */
     }
@@ -2803,5 +2893,431 @@ done:
     free(qoff);free(Qwi);free(sinv);free(wnt);free(Znt);free(nb1);free(nb2);free(correction);
     free(stri.r);free(stri.c);free(stri.v);
     spmat_free(&SE);spmat_free(&SG);
+    return status;
+}
+
+/* ---- Barrier path for reflected pairs of Lorentz cones of dimension three ----
+ * (the plate yield-line models of the Mittelmann large SOCP set).  Opt-in,
+ * together with the rest of the wide-KKT route. */
+static double barrier_delta(const SpMat *G,const double *h,const double *old,
+      const double *trial,const double *c,int n,int K,int nc,const SocpCone *cones,
+      double mu,const double *s,double *out) {
+    double f=0,e=0;
+    for(int j=0;j<n;j++)qd_accumulate(&f,&e,c[j],trial[j]-old[j]);
+    for(int i=0;i<K;i++){
+        double value=h[i],spill=0;
+        for(int q=G->rp[i];q<G->rp[i+1];q++)
+            qd_accumulate(&value,&spill,G->rv[q],trial[G->ri[q]]);
+        out[i]=value+spill;
+    }
+    double logs=0;
+    for(int k=0,o=0;k<nc;o+=cones[k++].nmem){
+        int m=cones[k].nmem;
+        if(cones[k].type==0){
+            for(int i=o;i<o+m;i++){
+                if(!(out[i]>0.0))return INFINITY;
+                double ratio=(out[i]-s[i])/s[i];
+                logs-=ratio>-.9 ? log1p(ratio) : log(out[i])-log(s[i]);
+            }
+        } else {
+            double before=nt_det_stable(s+o,m),after=nt_det_stable(out+o,m);
+            if(!(out[o]>0.0 && after>0.0 && before>0.0))return INFINITY;
+            double delta=0,spill=0;
+            for(int i=0;i<m;i++)
+                qd_accumulate(&delta,&spill,(i?-1:1)*(out[o+i]-s[o+i]),out[o+i]+s[o+i]);
+            double ratio=(delta+spill)/before;
+            logs-=.5*(ratio>-.9 ? log1p(ratio) : log(after)-log(before));
+        }
+    }
+    return fma(mu,logs,f+e);
+}
+
+static double barrier_eval(const SpMat *G,const double *h,const double *x,const double *c,
+                           int n,int K,int nc,const SocpCone *cones,double mu,double *s) {
+    sp_row(G,x,s,K);
+    for(int i=0;i<K;i++)s[i]+=h[i];
+    double value=qd_dot(c,x,n), f=0;
+    for(int k=0,o=0;k<nc;o+=cones[k++].nmem){
+        int m=cones[k].nmem;
+        if(!cones[k].type){
+            for(int i=o;i<o+m;i++){
+                if(!(s[i]>0))return INFINITY;
+                f-=log(s[i]);
+            }
+        } else {
+            double det=nt_det_stable(s+o,m);
+            if(!(s[o]>0 && det>0))return INFINITY;
+            f-=.5*log(det);
+        }
+    }
+    return value+mu*f;
+}
+
+
+static double dual_coeff(const SpMat *G,int row,int col) {
+    for(int k=G->rp[row];k<G->rp[row+1];k++)if(G->ri[k]==col)return G->rv[k];
+    return 0.0;
+}
+
+static int dual_same(double a,double b) {
+    return fabs(a-b)<=32*DBL_EPSILON*(1+fabs(a)+fabs(b));
+}
+
+/* Does the model consist of pairs of Lorentz cones of dimension three whose
+ * rows act on private columns (a, b, w), the second cone being a positive
+ * multiple of the first reflected through the plane of its head and first
+ * axis, with exactly one further column, the load, that has a nonzero cost?
+ * That is the structure of a plate yield-line model after substituting the
+ * affine equalities: the barrier below needs it for its dual reconstruction
+ * and for its condensed Newton system. */
+static int paired_cone_pattern(const SpMat *G,int n,int nc,const SocpCone *cones,
+                               const double *c) {
+    if(nc<2||nc%2)return 0;
+    unsigned char *use=calloc((size_t)n,1);
+    if(!use)return 0;
+    for(int k=0;k<nc;k++)if(cones[k].type==0||cones[k].nmem!=3)goto fail;
+    for(int j=0;j<nc/2;j++){
+        int o=6*j;
+        if(G->rp[o+1]-G->rp[o]!=2||G->rp[o+2]-G->rp[o+1]!=2||
+           G->rp[o+3]-G->rp[o+2]!=1)goto fail;
+        for(int i=0;i<3;i++)
+            if(G->rp[o+i+1]-G->rp[o+i]!=G->rp[o+i+4]-G->rp[o+i+3])goto fail;
+        int a=G->ri[G->rp[o]],b=G->ri[G->rp[o]+1],w=G->ri[G->rp[o+2]];
+        if(a==b||a==w||b==w||use[a]||use[b]||use[w])goto fail;
+        use[a]=use[b]=use[w]=1;
+        double u=dual_coeff(G,o,a),v=dual_coeff(G,o,b);
+        double u1=dual_coeff(G,o+1,a),v1=dual_coeff(G,o+1,b);
+        double q=dual_coeff(G,o+2,w),ratio=-dual_coeff(G,o+3,a)/u;
+        if(!(ratio>0)||!isfinite(ratio)||!q||!u1||!v1||u*v1==v*u1)goto fail;
+        if(!dual_same(dual_coeff(G,o+3,b),-ratio*v)||
+           !dual_same(dual_coeff(G,o+4,a),-ratio*u1)||
+           !dual_same(dual_coeff(G,o+4,b),-ratio*v1)||
+           !dual_same(dual_coeff(G,o+5,w),ratio*q))goto fail;
+    }
+    {
+        int load=-1;
+        for(int j=0;j<n;j++)if(!use[j]){
+            if(load>=0||c[j]==0.0)goto fail;
+            load=j;
+        }
+        if(load<0)goto fail;
+    }
+    free(use);return 1;
+fail:
+    free(use);return 0;
+}
+
+enum { COND_COLS=8, COND_NZ=36 };
+typedef struct {
+    int cols, at[COND_NZ], column[COND_COLS];
+    double v[3][COND_COLS];
+} CondensedBlock;
+
+static int condensed_slot(const SocpKkt *F,int i,int j) {
+    for(int k=F->ap[j];k<F->ap[j+1];k++)if(F->ai[k]==i)return k;
+    return -1;
+}
+
+static SocpKkt *barrier_condensed_create(int n,int p,const SpMat *E,const SpMat *G,
+             int nc,const SocpCone *cones,CondensedBlock *data) {
+    const int N=n+p;
+    SocpKkt *F=calloc(1,sizeof(*F));
+    int *sign=malloc((size_t)N*sizeof(*sign));
+    Tri3 tr={0};
+    if(!F||!sign)goto fail;
+    F->N=F->original_N=N;
+    F->b=malloc((size_t)N*sizeof(*F->b));
+    F->x=malloc((size_t)N*sizeof(*F->x));
+    F->res=malloc((size_t)N*sizeof(*F->res));
+    F->spill=malloc((size_t)N*sizeof(*F->spill));
+    if(!F->b||!F->x||!F->res||!F->spill)goto fail;
+    for(int i=0;i<N;i++){
+        sign[i]=i<n?1:-1;
+        if(tri3_add(&tr,i,i,0))goto fail;
+    }
+    for(int i=0;i<p;i++)for(int q=E->rp[i];q<E->rp[i+1];q++)
+        if(tri3_add(&tr,E->ri[q],n+i,E->rv[q]))goto fail;
+    for(int k=0,o=0;k<nc;o+=cones[k++].nmem){
+        if(cones[k].type==0||cones[k].nmem!=3)goto fail;
+        CondensedBlock *b=data+k;
+        for(int i=0;i<3;i++)for(int q=G->rp[o+i];q<G->rp[o+i+1];q++){
+            int j=G->ri[q],r=0;
+            while(r<b->cols&&b->column[r]!=j)r++;
+            if(r==COND_COLS)goto fail;
+            if(r==b->cols){b->column[r]=j;b->cols++;}
+            b->v[i][r]+=G->rv[q];
+        }
+        for(int j=0;j<b->cols;j++)for(int i=0;i<=j;i++){
+            int u=b->column[i],v=b->column[j];
+            if(tri3_add(&tr,u<v?u:v,u<v?v:u,0))goto fail;
+        }
+    }
+    if(tri3_to_csc(N,&tr,&F->ap,&F->ai,&F->ax))goto fail;
+    for(int k=0;k<nc;k++){
+        CondensedBlock *b=data+k;
+        for(int j=0,pos=0;j<b->cols;j++)for(int i=0;i<=j;i++){
+            int u=b->column[i],v=b->column[j];
+            int slot=condensed_slot(F,u<v?u:v,u<v?v:u);
+            if(slot<0)goto fail;
+            b->at[pos++]=slot;
+        }
+    }
+    F->factor=spqd_analyze_amd(N,F->ap,F->ai,sign);
+    if(!F->factor)goto fail;
+    if(getenv("GMB_DBG_NT"))fprintf(stderr,"[cond] n=%d p=%d KKT=%d nnz=%d blocks=%d\n",n,p,N,F->ap[N],nc);
+    free(sign);free(tr.r);free(tr.c);free(tr.v);return F;
+fail:
+    free(sign);free(tr.r);free(tr.c);free(tr.v);socp_kkt_free(F);return NULL;
+}
+
+static int barrier_condensed_factor(SocpKkt *F,int n,int nc,CondensedBlock *data,
+                                  const double *s,double mu) {
+    clock_t tick=clock();
+    memset(F->ax,0,(size_t)F->ap[n]*sizeof(*F->ax));
+    for(int k=0;k<nc;k++){
+        const double *v=s+3*k;
+        double radi=hypot(v[1],v[2]),det=nt_det_stable(v,3),plus=v[0]+radi;
+        if(!(det>0&&plus>0))return -1;
+        double f[2]={radi?v[1]/radi:1,radi?v[2]/radi:0};
+        double w[COND_COLS][3];
+        double w0=sqrt(mu)/plus,w1=(sqrt(mu)/det)*plus,w2=sqrt(mu/det);
+        CondensedBlock *b=data+k;
+        for(int j=0;j<b->cols;j++) {
+            double y[3]={b->v[0][j],b->v[1][j],b->v[2][j]};
+            qd_frame_forward(f,y);
+            w[j][0]=w0*y[0];w[j][1]=w1*y[1];w[j][2]=w2*y[2];
+        }
+        for(int j=0,pos=0;j<b->cols;j++)for(int i=0;i<=j;i++)
+            F->ax[b->at[pos++]]+=w[i][0]*w[j][0]+w[i][1]*w[j][1]+w[i][2]*w[j][2];
+    }
+    double reg=fmax(1e-12,fmin(1e-8,.01*mu));
+    F->ready=spqd_factor(F->factor,F->ax,reg)==0;
+    if(!F->ready){
+        if(getenv("GMB_DBG_NT"))fprintf(stderr,"[cond] retry %.3g\n",reg);
+        F->ready=spqd_factor(F->factor,F->ax,1e-7)==0;
+        reg=1e-7;
+    }
+    if(getenv("GMB_DBG_NT"))fprintf(stderr,"[cond] factor %.4g reg=%.3g ready=%d\n",
+          (double)(clock()-tick)/CLOCKS_PER_SEC,reg,F->ready);
+    return F->ready?0:-1;
+}
+
+static int path_factor(SocpKkt *F,int n,int p,int nc,int K,
+                             CondensedBlock *data,const double *s,double mu,
+                             double *packed,const size_t *off) {
+    if(F->N==n+p)return barrier_condensed_factor(F,n,nc,data,s,mu);
+    double div=sqrt(mu);
+    for(int k=0;k<nc;k++){
+        const double *v=s+3*k;
+        double w[3]={v[0]/div,v[1]/div,v[2]/div};
+        nt_Qmat(w,3,packed+off[k]);
+        if(F->frame)qd_update_frame(F,w,k,nt_det_stable(v,3)/mu);
+    }
+    F->regularization=mu<1e-11?1e-10+.001*sqrt(mu):
+                                      fmax(1e-10,fmin(1e-7,0.01*sqrt(mu)));
+    (void)K;
+    return socp_kkt_update_packed(F,packed,off);
+}
+/* Remove multipliers away from their active face, preserving the dual
+ * objective by distributing that mass over nearly complementary rays.
+ * The caller still measures all unperturbed KKT equations. */
+static int polish_support(const SpMat *E,const SpMat *G,int n,int p,int K,
+       const double *c,const double *d,const double *h,const double *s,
+       const double *x,const double *y,const double *z,double mu,
+       double tol,double tg,double *trial,double *work,double *et) {
+    const double original=qd_dot(h,z,K),po=qd_dot(c,x,n);
+    const double dual_eq=qd_dot(d,y,p);
+    const double den=1+fmax(fabs(po),fabs(original+dual_eq));
+    sp_colT(E,y,et,n);
+    for(int sweep=0;sweep<3;sweep++){
+        double kept=0,capacity=0;
+        int active=0;
+        double margin=4*sqrt(mu),budget=(.05+.04*sweep)*tol;
+        for(int o=0;o<K;o+=3){
+            double r=hypot(s[o+1],s[o+2]),u=r?s[o+1]/r:1,v=r?s[o+2]/r:0;
+            double high=s[o]+r,low=nt_det_stable(s+o,3)/high;
+            double a=.5*mu/high,b=.5*mu/low,norm=0;
+            for(int j=o;j<o+3;j++)for(int k=G->rp[j];k<G->rp[j+1];k++)
+                norm=fmax(norm,fabs(G->rv[k]));
+            double clip=budget/fmax(norm,1e-15);
+            a=fmax(0,a-clip);b=fmax(0,b-clip);
+            trial[o]=a+b;trial[o+1]=(a-b)*u;trial[o+2]=(a-b)*v;
+            kept+=h[o]*trial[o]+h[o+1]*trial[o+1]+h[o+2]*trial[o+2];
+            if(low<=margin){
+                capacity+=h[o]-h[o+1]*u-h[o+2]*v;
+                active++;
+            }
+        }
+        if(!(capacity>0))continue;
+        double add=(original-kept)/capacity;
+        if(!(add>=0)||!isfinite(add))continue;
+        for(int o=0;o<K;o+=3){
+            double r=hypot(s[o+1],s[o+2]),low=nt_det_stable(s+o,3)/(s[o]+r);
+            if(low<=margin){
+                double u=r?s[o+1]/r:1,v=r?s[o+2]/r:0;
+                trial[o]+=add;trial[o+1]-=add*u;trial[o+2]-=add*v;
+            }
+        }
+        sp_colT(G,trial,work,n);
+        double dual=0;
+        for(int j=0;j<n;j++)dual=fmax(dual,fabs(c[j]+et[j]-work[j]));
+        double comp=fabs(qd_dot(s,trial,K))/den;
+        double gap=fabs(po+dual_eq+qd_dot(h,trial,K))/den;
+        if(getenv("GMB_DBG_NT"))fprintf(stderr,"[support-polish] sweep=%d active=%d gap=%.9g comp=%.9g dual=%.9g\n",
+                sweep,active,gap,comp,dual);
+        if(dual<=.75*tol && comp<=.85*tg && gap<=.85*tg)return 1;
+    }
+    return 0;
+}
+
+
+int socp_solve_paired_csr(const SocpCsr *E,const double *d,const double *c,int nc,
+    const SocpCone *cones,const SocpCsr *G,const double *h,double tg,double tf,int maxit,
+    double *x,double *y,double *lm,SocpBudget *budget) {
+    const int n=E->cols,p=E->rows,K=G->rows,N=n+p+K;
+    if(n<1||p<1||nc<2||nc>K/3||K!=3*nc){
+        if(getenv("GMB_DBG_NT"))fprintf(stderr,"[paired] shape n=%d p=%d K=%d nc=%d: declined\n",n,p,K,nc);
+        return OPT_SINGULAR;
+    }
+    for(int i=0;i<p;i++)if(d[i]!=0){
+        if(getenv("GMB_DBG_NT"))fprintf(stderr,"[paired] affine equalities: declined\n");
+        return OPT_SINGULAR;
+    }
+    SpMat SE={0},SG={0};
+    SocpKkt *qd=NULL;
+    size_t *off=NULL;double *packed=NULL;
+    double *rec=NULL,*save=NULL;
+    double *work=NULL;
+    CondensedBlock *data=calloc((size_t)nc,sizeof(*data));
+    int status=OPT_SINGULAR,terms=0;
+    if(!data)goto done;
+    terms=nc;
+    if(spmat_init_csr(&SE,E,p,n)||spmat_init_csr(&SG,G,K,n))goto done;
+    work=calloc((size_t)2*N+(size_t)2*n+2*(size_t)K,sizeof(*work));
+    if(!work)goto done;
+    double *xs=work,*ys=xs+n,*z=ys+p,*rhs=z+K,*tmp=rhs+N;
+    double *trial=tmp+n,*s=trial+n,*slack=s+K;
+    save=malloc((size_t)N*sizeof(*save));
+    if(!save)goto done;
+    const int chord_max=2;
+    int chord_left=0;
+    if(!paired_cone_pattern(&SG,n,nc,cones,c)){
+        if(getenv("GMB_DBG_NT"))fprintf(stderr,"[paired] no reflected pairs: declined\n");
+        goto done;
+    }
+    rec=malloc(((size_t)K+2*(size_t)n)*sizeof(*rec));
+    if(!rec)goto done;
+    double mu=1.0/terms;
+    double final_mu=0.05*tg/terms;
+    double f=barrier_eval(&SG,h,xs,c,n,K,nc,cones,mu,s);
+    if(!isfinite(f)){
+        if(getenv("GMB_DBG_NT"))fprintf(stderr,"[paired] the origin is not interior: declined\n");
+        goto done;
+    }
+    qd=barrier_condensed_create(n,p,&SE,&SG,nc,cones,data);
+    if(!qd)goto done;
+    for(int it=0;it<4*maxit && socp_take_iteration(budget);it++){
+        for(int o=0;o<K;o+=3) {
+            double det=nt_det_stable(s+o,3);
+            if(!(det>0))goto done;
+            z[o]=mu*s[o]/det;z[o+1]=-mu*s[o+1]/det;z[o+2]=-mu*s[o+2]/det;
+        }
+        sp_colT(&SG,z,tmp,n);
+        sp_colT(&SE,ys,rhs,n);
+        for(int j=0;j<n;j++)rhs[j]=tmp[j]-rhs[j]-c[j];
+        double dual=maxabs(rhs,n);
+        sp_row(&SE,xs,rhs+n,p);
+        double pri=maxabs(rhs+n,p), pobj=qd_dot(c,xs,n),dobj=-qd_dot(h,z,K);
+        double gap=fabs(pobj-dobj)/(1+fmax(fabs(pobj),fabs(dobj)));
+        if(getenv("GMB_DBG_NT"))fprintf(stderr,"[bar] it=%d mu=%.4g pri=%.3g dual=%.3g gap=%.4g\n",it,mu,pri,dual,gap);
+        double comp=mu*terms/(1+fmax(fabs(pobj),fabs(dobj)));
+        if(mu<2e-12&&gap<=tg*.85&&pri<=tf*.3&&dual<=tf*.5){
+            if(polish_support(&SE,&SG,n,p,K,c,d,h,s,xs,ys,z,mu,tf,tg,
+                              rec,rec+K,rec+K+n)){
+                memcpy(x,xs,(size_t)n*sizeof(*x));
+                memcpy(y,ys,(size_t)p*sizeof(*y));
+                memcpy(lm,rec,(size_t)K*sizeof(*lm));status=OPT_OK;break;
+            }
+        }
+
+        if (dual<=tf*.45 && pri<=tf*.3 && gap<=tg*.6 && comp<=tg*.6) {
+            memcpy(x,xs,(size_t)n*sizeof(*x));memcpy(y,ys,(size_t)p*sizeof(*y));
+            memcpy(lm,z,(size_t)K*sizeof(*lm));status=OPT_OK;break;
+        }
+        if(mu<=1.5e-10&&qd->N==n+p){
+            socp_kkt_free(qd);
+            qd=socp_kkt_create_sp(n,p,&SE,nc,cones,&SG,1,1);
+            off=malloc(((size_t)nc+1)*sizeof(*off));
+            packed=malloc((size_t)9*nc*sizeof(*packed));
+            if(!qd||!off||!packed)goto done;
+            for(int k=0;k<=nc;k++)off[k]=(size_t)9*k;
+            if(getenv("GMB_DBG_NT"))fprintf(stderr,"[path-augmented] mu=%.4g\n",mu);
+        }
+        double center=mu<1e-12?2e-9:fmin(1e-5,0.1*sqrt(mu));
+        if (mu>final_mu && dual<=center && pri<=tf*.1) {
+            double next=fmax(final_mu,.1*mu),fraction=next/mu-1;
+            for(int j=0;j<n;j++)rhs[j]+=fraction*tmp[j];
+            for(int i=0;i<p;i++)rhs[n+i]=-rhs[n+i];
+            memset(rhs+n+p,0,(size_t)K*sizeof(*rhs));
+            qd->forcing=1e-8;
+            if(!path_factor(qd,n,p,nc,K,data,s,mu,packed,off)&&!socp_kkt_solve(qd,rhs)){
+                int moved=0;
+                for(double a=1;a>=(mu<1e-12?.0078125:.125);a*=.5){
+                    for(int j=0;j<n;j++)trial[j]=fma(a,rhs[j],xs[j]);
+                    double target=fma(a,next-mu,mu);
+                    if(!isfinite(barrier_eval(&SG,h,trial,c,n,K,nc,cones,target,slack)))continue;
+                    memcpy(xs,trial,(size_t)n*sizeof(*xs));
+                    memcpy(s,slack,(size_t)K*sizeof(*s));
+                    for(int i=0;i<p;i++)ys[i]=fma(a,rhs[n+i],ys[i]);
+                    mu=target;moved=1;
+                    chord_left=chord_max;
+                    if(getenv("GMB_DBG_NT"))fprintf(stderr,"[path-tangent] a=%.3g mu=%.4g\n",a,mu);
+                    break;
+                }
+                if(moved)continue;
+            }
+            if(mu>=1e-12){
+                for(int i=0;i<p;i++)ys[i]*=next/mu;
+                mu=next;
+                continue;
+            }
+            sp_colT(&SE,ys,rhs,n);
+            for(int j=0;j<n;j++)rhs[j]=tmp[j]-rhs[j]-c[j];
+            sp_row(&SE,xs,rhs+n,p);
+        }
+        for(int i=0;i<p;i++)rhs[n+i]=-rhs[n+i];
+        memset(rhs+n+p,0,(size_t)K*sizeof(*rhs));
+        for(int j=0;j<n;j++)tmp[j]=rhs[j]+c[j]; /* G'z - E'y */
+        qd->regularization=fmax(1e-11,fmin(1e-7,0.1*mu*terms));
+        qd->forcing=mu>final_mu?1e-7:1e-8;
+        /* Chord corrector: right after a predictor the Hessian has barely moved,
+         * so the previous factorization drives the next recentering steps and
+         * only a failed line search pays for a new one. */
+        memcpy(save,rhs,(size_t)N*sizeof(*save));
+        int reused=0;
+        if(chord_left>0&&qd->ready&&!socp_kkt_solve(qd,rhs))reused=1;
+        else memcpy(rhs,save,(size_t)N*sizeof(*rhs));
+        int accepted=0;
+        for(int attempt=0;attempt<2&&!accepted;attempt++){
+            if(!reused){
+                if(path_factor(qd,n,p,nc,K,data,s,mu,packed,off)||socp_kkt_solve(qd,rhs))goto done;
+                chord_left=chord_max;
+            } else chord_left--;
+            double slope=qd_dot(c,rhs,n)-qd_dot(tmp,rhs,n);
+            for(double a=1;a>0x1p-30;a*=.5) {
+                for(int j=0;j<n;j++)trial[j]=xs[j]+a*rhs[j];
+                double change=barrier_delta(&SG,h,xs,trial,c,n,K,nc,cones,mu,s,slack);
+                if(isfinite(change)&&change<=1e-4*a*fmin(0,slope)) {
+                    memcpy(xs,trial,(size_t)n*sizeof(*xs));memcpy(s,slack,(size_t)K*sizeof(*s));
+                    for(int i=0;i<p;i++)ys[i]+=a*rhs[n+i];
+                    accepted=1;if(getenv("GMB_DBG_NT"))fprintf(stderr,"[logstep] a=%.4g slope=%.4g change=%.4g%s\n",a,slope,change,reused?" chord":"");break;
+                }
+            }
+            if(!accepted&&reused){memcpy(rhs,save,(size_t)N*sizeof(*rhs));reused=0;chord_left=0;}
+        }
+        if(!accepted)break;
+    }
+done:
+    free(off);free(packed);free(rec);free(save);free(data);free(work);socp_kkt_free(qd);spmat_free(&SE);spmat_free(&SG);
     return status;
 }

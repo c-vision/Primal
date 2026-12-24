@@ -223,6 +223,7 @@ SpQd *spqd_analyze(int n, const int *Ap, const int *Ai, const int *sign);
 SpQd *spqd_analyze_large(int n, const int *Ap, const int *Ai, const int *sign);
 /* Quotient ordering with distinct neighbor counts on small fronts. */
 SpQd *spqd_analyze_distinct(int n, const int *Ap, const int *Ai, const int *sign);
+SpQd *spqd_analyze_amd(int n, const int *Ap, const int *Ai, const int *sign);
 /* Preserve trailing border columns while ordering the sparse core. */
 SpQd *spqd_analyze_tail(int n, int tail, const int *Ap, const int *Ai, const int *sign);
 int spqd_factor(SpQd *F, const double *Ax, double regularization);

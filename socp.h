@@ -65,6 +65,16 @@ int socp_reduce_epigraphs(int n, int p, const SocpCsr *E, const double *d, const
                           double tol_gap, double tol_feas, int max_iter,
                           double *x, double *y, double *lambda, SocpBudget *budget);
 
+/* Internal path-following barrier for homogeneous models made of reflected
+ * pairs of three-dimensional Lorentz cones (private columns, one cost column).
+ * Returns OPT_OK with a point whose original residuals pass, OPT_SINGULAR
+ * without touching the outputs when the structure is absent or the path
+ * fails. */
+int socp_solve_paired_csr(const SocpCsr *E, const double *d, const double *c, int nc,
+                          const SocpCone *cones, const SocpCsr *G, const double *h,
+                          double tg, double tf, int maxit, double *x, double *y, double *lm,
+                          SocpBudget *budget);
+
 /* Internal cone ratio test, shared by both engines; exposed for exact
  * geometric regression tests. type 0 = R+, type 1 = SOC. */
 double socp_step_len(const double *v, const double *dv, int type, int k);

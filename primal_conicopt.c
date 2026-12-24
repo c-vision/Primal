@@ -61,7 +61,7 @@ static int conic_scalar_rows(PRIMALtask_t t, ConicMatrix *E, ConicMatrix *G,
 /* Exact substitution of fixed scalar variables. Removing their opposite
  * R+ rows restores a strict interior; retaining them makes the IPM approach
  * two incompatible interiors. Only successful reduced solves are used. */
-static int conic_sparse_run(int n,int p,ConicMatrix *E,const double *d,const double *c,
+static int conic_sparse_direct(int n,int p,ConicMatrix *E,const double *d,const double *c,
     int nc,const SocpCone *cones,ConicMatrix *G,const double *h,
     double tg,double tf,int maxit,double *x,double *y,double *lm,int allow_qd,SocpBudget *budget) {
     SocpCsr er={0},gr={0};int K=0,rc=2;
@@ -69,6 +69,193 @@ static int conic_sparse_run(int n,int p,ConicMatrix *E,const double *d,const dou
     if(!conic_matrix_csr(E,p,&er)&&!conic_matrix_csr(G,K,&gr))
         rc=socp_solve_sparse_csr_budget(n,p,&er,d,c,nc,cones,&gr,h,tg,tf,maxit,x,y,lm,allow_qd,budget);
     conic_csr_free(&er);conic_csr_free(&gr);return rc;
+}
+typedef struct {
+    int row, keep, index;
+    double coefficient, intercept, pivot;
+} ConicAlias;
+
+static int conic_aliases(int n,int p,const ConicMatrix *E,const double *d,const double *c,
+                         ConicAlias *map) {
+    int *degree = calloc((size_t)n,sizeof(*degree));
+    if (!degree) return 0;
+    int count = 0;
+    for (int j=0;j<n;j++) map[j].row = -1;
+    for (int i=0;i<p;i++) {
+        const ConicRow *r=E->row+i;
+        for (int q=0;q<r->nz;q++) degree[r->entry[q].col]++;
+    }
+    for (int i=0;i<p;i++) {
+        const ConicRow *r=E->row+i;
+        if (r->nz!=2) continue;
+        for (int q=1;q>=0;q--) {
+            ConicEntry take=r->entry[q], keep=r->entry[1-q];
+            if (degree[take.col]!=1 || c[take.col]!=0.0 || fabs(take.value)<1e-12) continue;
+            double coefficient=-keep.value/take.value, intercept=d[i]/take.value;
+            if (!isfinite(coefficient) || fabs(coefficient)>16 || !isfinite(intercept)) continue;
+            map[take.col]=(ConicAlias){i,keep.col,-1,coefficient,intercept,take.value};
+            count++;
+            break;
+        }
+    }
+    free(degree);
+    return count;
+}
+
+/* Prove coordinate nonnegativity from the first Lorentz row or from
+ * its sum/difference with the second (rotated coordinate pair). */
+static int conic_prune_signs(ConicMatrix *G,double *h,int nc,const SocpCone *cones,
+                            int K,int *rowmap) {
+    int orthant=cones[0].type==0 ? cones[0].nmem : 0;
+    if(!orthant)return 0;
+    unsigned char *positive=calloc((size_t)G->cols,1);
+    if(!positive)return 0;
+    for(int k=1,off=orthant;k<nc;off+=cones[k++].nmem) {
+        if(cones[k].type!=1||h[off]!=0.0)continue;
+        ConicRow *head=G->row+off;
+        if(head->nz==1 && head->entry[0].value>0.0)
+            positive[head->entry[0].col]=1;
+        else if(cones[k].nmem>=2&&head->nz==2&&h[off+1]==0.0) {
+            ConicRow *side=head+1;
+            if(side->nz!=2||head->entry[0].value<=0||head->entry[1].value<=0)continue;
+            int a=side->entry[0].col==head->entry[0].col?0:1;
+            int b=1-a;
+            if(head->entry[0].col==side->entry[a].col&&head->entry[1].col==side->entry[b].col&&
+               fabs(side->entry[a].value)==head->entry[0].value&&
+               fabs(side->entry[b].value)==head->entry[1].value&&
+               signbit(side->entry[a].value)!=signbit(side->entry[b].value)) {
+                positive[head->entry[0].col]=positive[head->entry[1].col]=1;
+            }
+        }
+    }
+    int keep=0;
+    for(int i=0;i<K;i++) {
+        ConicRow *r=G->row+i;
+        if(i<orthant&&r->nz==1&&r->entry[0].value>0.0&&h[i]>=0.0&&positive[r->entry[0].col]) {
+            rowmap[i]=-1;
+            free(r->entry);
+            *r=(ConicRow){0};
+        } else {
+            rowmap[i]=keep;
+            if(keep<i) {
+                G->row[keep]=*r;
+                *r=(ConicRow){0};
+                h[keep]=h[i];
+            }
+            keep++;
+        }
+    }
+    free(positive);
+    return K-keep;
+}
+/* Leaf of the alias elimination: only the paired Lorentz barrier is tried on
+ * the reduced model. It declines without side effects when the structure is
+ * absent, and the caller then solves the original model as before. */
+static int conic_sparse_paired(int n,int p,ConicMatrix *E,const double *d,const double *c,
+    int nc,const SocpCone *cones,ConicMatrix *G,const double *h,
+    double tg,double tf,int maxit,double *x,double *y,double *lm,SocpBudget *budget) {
+    SocpCsr er={0},gr={0};int K=0,rc=2;
+    for(int k=0;k<nc;k++)K+=cones[k].nmem;
+    if((size_t)n+p+K>=100000&&!conic_matrix_csr(E,p,&er)&&!conic_matrix_csr(G,K,&gr))
+        rc=socp_solve_paired_csr(&er,d,c,nc,cones,&gr,h,tg,tf,maxit,x,y,lm,budget);
+    conic_csr_free(&er);conic_csr_free(&gr);return rc;
+}
+static int conic_alias_sparse(int n,int p,ConicMatrix *E,const double *d,const double *c,
+    int nc,const SocpCone *cones,ConicMatrix *G,const double *h,
+    double tg,double tf,int maxit,double *x,double *y,double *lm,int allow_qd,SocpBudget *budget,int depth) {
+    if (!depth || !allow_qd || p<1000 || !getenv("GMB_SOCP_LDL_WIDE"))
+        return conic_sparse_paired(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,budget);
+    ConicAlias *map = malloc((size_t)n*sizeof(*map));
+    int count = map ? conic_aliases(n,p,E,d,c,map) : 0;
+    if (count<1000 || n==count) {
+        free(map);
+        return conic_sparse_paired(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,budget);
+    }
+    int K=0,nr=n-count,pr=p-count;
+    for (int k=0;k<nc;k++) K+=cones[k].nmem;
+    int *eq=malloc((size_t)p*sizeof(*eq));
+    ConicMatrix *Er=conic_matrix_new(pr,nr),*Gr=conic_matrix_new(K,nr);
+    double *dr=malloc((size_t)(pr?pr:1)*sizeof(*dr)),*hr=malloc((size_t)K*sizeof(*hr));
+    double *cr=malloc((size_t)nr*sizeof(*cr)),*xr=malloc((size_t)nr*sizeof(*xr));
+    double *yr=malloc((size_t)(pr?pr:1)*sizeof(*yr));
+    int *rowmap=NULL;
+    SocpCone *cc=NULL;
+    int rc=2;
+    if (!eq||!Er||!Gr||!dr||!hr||!cr||!xr||!yr) goto done;
+    int col=0;
+    for (int j=0;j<n;j++) {
+        if (map[j].row>=0) eq[map[j].row]=-1;
+        else {
+            cr[col]=c[j];
+            map[j].index=col++;
+        }
+    }
+    /* A private pivot occurs only in its own removed row. */
+    int row=0;
+    for (int i=0;i<p;i++) {
+        const ConicRow *r=E->row+i;
+        int removed=0;
+        for (int q=0;q<r->nz;q++) if (map[r->entry[q].col].row>=0) removed=1;
+        if (removed) continue;
+        for (int q=0;q<r->nz;q++) {
+            ConicEntry e=r->entry[q];
+            conic_matrix_set(Er,row,map[e.col].index,e.value);
+        }
+        eq[i]=row;
+        dr[row++]=d[i];
+    }
+    for (int i=0;i<K;i++) {
+        const ConicRow *r=G->row+i;
+        hr[i]=h[i];
+        for (int q=0;q<r->nz;q++) {
+            ConicEntry e=r->entry[q];
+            ConicAlias a=map[e.col];
+            if (a.row>=0) {
+                hr[i]+=e.value*a.intercept;
+                conic_matrix_add(Gr,i,map[a.keep].index,e.value*a.coefficient);
+            } else conic_matrix_add(Gr,i,a.index,e.value);
+        }
+    }
+    if (getenv("GMB_DBG_NT")) fprintf(stderr,"[alias] %d eliminated, n=%d p=%d K=%d\n",count,nr,pr,K);
+    rowmap=malloc((size_t)K*sizeof(*rowmap));
+    cc=malloc((size_t)nc*sizeof(*cc));
+    if(!rowmap||!cc)goto done;
+    memcpy(cc,cones,(size_t)nc*sizeof(*cc));
+    for(int i=0;i<K;i++)rowmap[i]=i;
+    int dropped=conic_prune_signs(Gr,hr,nc,cones,K,rowmap);
+    cc[0].nmem-=dropped;
+    int first=dropped&&cc[0].nmem==0;
+    if(getenv("GMB_DBG_NT"))fprintf(stderr,"[alias] dropped %d implied signs\n",dropped);
+    rc=conic_alias_sparse(nr,pr,Er,dr,cr,nc-first,cc+first,Gr,hr,tg,tf,maxit,xr,yr,lm,allow_qd,budget,depth-1);
+    if (rc==0) {
+        if(dropped)for(int i=K-1;i>=0;i--)lm[i]=rowmap[i]<0?0.0:lm[rowmap[i]];
+        for (int j=0;j<n;j++) {
+            ConicAlias a=map[j];
+            x[j]=a.row>=0 ? a.intercept+a.coefficient*xr[map[a.keep].index] : xr[a.index];
+        }
+        for (int i=0;i<p;i++) y[i]=eq[i]>=0 ? yr[eq[i]] : 0.0;
+        for (int i=0;i<K;i++) {
+            const ConicRow *r=G->row+i;
+            for (int q=0;q<r->nz;q++) {
+                ConicEntry e=r->entry[q];
+                ConicAlias a=map[e.col];
+                if (a.row>=0) y[a.row]+=(e.value*lm[i])/a.pivot;
+            }
+        }
+    }
+done:
+    free(cc);free(rowmap);free(eq);free(map);free(dr);free(hr);free(cr);free(xr);free(yr);
+    conic_matrix_free(Er);conic_matrix_free(Gr);
+    return rc;
+}
+static int conic_sparse_run(int n,int p,ConicMatrix *E,const double *d,const double *c,
+    int nc,const SocpCone *cones,ConicMatrix *G,const double *h,
+    double tg,double tf,int maxit,double *x,double *y,double *lm,int allow_qd,SocpBudget *budget) {
+    if(!allow_qd||p<1000||!getenv("GMB_SOCP_LDL_WIDE"))
+        return conic_sparse_direct(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,allow_qd,budget);
+    int rc=conic_alias_sparse(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,allow_qd,budget,3);
+    if(rc==0)return 0;
+    return conic_sparse_direct(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,allow_qd,budget);
 }
 static int conic_dense_run(int n,int p,ConicMatrix *E,const double *d,const double *c,
     int nc,const SocpCone *cones,ConicMatrix *G,const double *h,

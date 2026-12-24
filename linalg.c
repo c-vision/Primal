@@ -1439,13 +1439,20 @@ static int *sym_quotient_order(int n, const int *Ap, const int *Ai, int count_di
     int *capacity = calloc((size_t)n, sizeof(*capacity));
     int *element_size = calloc((size_t)n, sizeof(*element_size));
     int *marked = calloc((size_t)n, sizeof(*marked));
-    uint32_t *seen = count_distinct ? calloc((size_t)n, sizeof(*seen)) : NULL;
+    uint32_t *seen = count_distinct==1 ? calloc((size_t)n, sizeof(*seen)) : NULL;
     uint32_t tag=0;
     int *neighbors = malloc((size_t)n*sizeof(*neighbors));
     int *perm = malloc((size_t)n*sizeof(*perm));
     int *heap = n > 4096 ? malloc(2 * (size_t)n * sizeof(*heap)) : NULL;
     int *pos = heap ? heap + n : NULL;
-    int ok = adj && degree && length && capacity && element_size && marked && neighbors && perm && (!count_distinct || seen);
+    /* Mode 2: approximate minimum degree with exact external element sizes
+     * (|Le \ Lp| in linear time), element absorption and dense-row postponement. */
+    int amd = count_distinct == 2;
+    int *ew = amd ? calloc((size_t)n, sizeof(*ew)) : NULL;
+    int *etag = amd ? calloc((size_t)n, sizeof(*etag)) : NULL;
+    int *dense = amd ? malloc((size_t)n*sizeof(*dense)) : NULL;
+    int ndense = 0, live = n;
+    int ok = adj && degree && length && capacity && element_size && marked && neighbors && perm && (count_distinct != 1 || seen) && (!amd || (ew && etag && dense));
     if (!ok) goto done;
     for (int j = 0; j < n && ok; j++) for (int p = Ap[j]; p < Ap[j+1]; p++) {
         int i = Ai[p];
@@ -1454,12 +1461,24 @@ static int *sym_quotient_order(int n, const int *Ap, const int *Ai, int count_di
             amd_add(&adj[j], &length[j], &capacity[j], i)) { ok = 0; break; }
     }
     memcpy(degree, length, (size_t)n*sizeof(*degree));
-    if (heap) for (int j = 0; j < n; j++) {
-        heap[j] = pos[j] = j;
-        degree_heap_fix(heap, pos, degree, j+1, j);
+    if (amd) {
+        double limit = 10.0*sqrt((double)n);
+        if (limit < 16.0) limit = 16.0;
+        for (int j = 0; j < n; j++) if (length[j] > limit) {
+            dense[ndense++] = j; degree[j] = -1;
+        }
+        live = n - ndense;
     }
-    for (int step = 0; step < n && ok; step++) {
-        int remaining = n-step-1;
+    if (heap) {
+        int m = 0;
+        for (int j = 0; j < n; j++) if (degree[j] >= 0) {
+            heap[m] = j; pos[j] = m;
+            degree_heap_fix(heap, pos, degree, m+1, j);
+            m++;
+        }
+    }
+    for (int step = 0; step < live && ok; step++) {
+        int remaining = live-step-1;
         int v = -1;
         if (heap) {
             v = heap[0];
@@ -1501,20 +1520,47 @@ static int *sym_quotient_order(int n, const int *Ap, const int *Ai, int count_di
         if (count && !adj[v]) { ok = 0; break; }
         if (count) memcpy(adj[v], neighbors, (size_t)count*sizeof(*neighbors));
         element_size[v] = count;
+        if (amd) {
+            /* ew[e] = |Le \ Lp| for every live element touching the new one. */
+            for (int j = 0; j < count; j++) {
+                int u = neighbors[j];
+                for (int p = 0; p < length[u]; p++) {
+                    int item = adj[u][p];
+                    if (item >= 0) continue;
+                    int e = -item - 1;
+                    if (element_size[e] == 0) continue;
+                    if (etag[e] != stamp) { etag[e] = stamp; ew[e] = element_size[e]; }
+                    ew[e]--;
+                }
+            }
+        }
         for (int j = 0; j < count; j++) {
             int u = neighbors[j], keep = 0;
             long long estimate = count - 1;
-            int exact = count_distinct && count < 512;
-            if(count_distinct && ++tag==0) {memset(seen,0,(size_t)n*sizeof(*seen)); tag=1;}
+            int vars = 0;
+            long long ext_sum = 0;
+            int exact = count_distinct == 1 && count < 512;
+            if(count_distinct == 1 && ++tag==0) {memset(seen,0,(size_t)n*sizeof(*seen)); tag=1;}
             for (int p = 0; p < length[u]; p++) {
                 int item = adj[u][p];
                 if (item >= 0) {
                     if (degree[item] < 0 || marked[item] == stamp) continue;
-                    if (!count_distinct) estimate++;
+                    vars++;
+                    if (count_distinct != 1) estimate++;
                     else if (seen[item] != tag) { seen[item] = tag; estimate++; }
                 } else {
                     int e = -item - 1;
                     if (element_size[e] == 0) continue;
+                    if (amd) {
+                        if (ew[e] <= 0) {
+                            element_size[e] = 0;
+                            free(adj[e]); adj[e] = NULL;
+                            continue;
+                        }
+                        ext_sum += ew[e];
+                        adj[u][keep++] = item;
+                        continue;
+                    }
                     /* Small fronts can count distinct external neighbors.
                      * Large fronts retain the linear-cost degree estimate. */
                     if (exact && element_size[e] < 512) {
@@ -1537,6 +1583,11 @@ static int *sym_quotient_order(int n, const int *Ap, const int *Ai, int count_di
             }
             length[u] = keep;
             if (amd_add(&adj[u], &length[u], &capacity[u], -v-1)) { ok = 0; break; }
+            if (amd) {
+                estimate = (long long)vars + (count - 1) + ext_sum;
+                long long old = (long long)degree[u] + count - 1;
+                if (old < estimate) estimate = old;
+            }
             int next_degree = estimate < remaining-1 ? (int)estimate : remaining-1;
             if (next_degree != degree[u]) {
                 degree[u] = next_degree;
@@ -1544,10 +1595,11 @@ static int *sym_quotient_order(int n, const int *Ap, const int *Ai, int count_di
             }
         }
     }
+    if (ok && amd) for (int j = 0; j < ndense; j++) perm[live+j] = dense[j];
 done:
     if (adj) for (int j = 0; j < n; j++) free(adj[j]);
     free(adj); free(degree); free(length); free(capacity);
-    free(seen);free(element_size); free(marked); free(neighbors); free(heap);
+    free(seen);free(ew);free(etag);free(dense);free(element_size); free(marked); free(neighbors); free(heap);
     if (!ok) { free(perm); return NULL; }
     return perm;
 }
@@ -1700,6 +1752,10 @@ SpQd *spqd_analyze_tail(int n,int tail,const int *Ap,const int *Ai,const int *si
 
 SpQd *spqd_analyze_distinct(int n, const int *Ap, const int *Ai, const int *sign) {
     return spqd_build(n, Ap, Ai, sign, 1, 0, 1);
+}
+
+SpQd *spqd_analyze_amd(int n, const int *Ap, const int *Ai, const int *sign) {
+    return spqd_build(n, Ap, Ai, sign, 1, 0, 2);
 }
 
 static int spqd_factor_impl(SpQd *F, const double *Ax, double regularization, int equilibrate) {

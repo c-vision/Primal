@@ -24900,6 +24900,80 @@ static void test_t368(void) {
     close_enough_tol(x[10],1.125,1e-8,"refusal leaves the published buffer intact");
 }
 
+/* T370: the paired Lorentz barrier solves a small plate-like model and
+ * certifies it with its own multipliers; a broken pair is declined untouched. */
+static void test_t370(void) {
+    cur_name = "T370 paired Lorentz barrier";
+    enum { M = 6, N = 3*M+1, K = 6*M };
+    int ep[2] = {0, M+1}, ei[M+1];
+    double ev[M+1], d[1] = {0}, c[N] = {0}, h[K];
+    int gp[K+1], gi[4*K], g = 0;
+    double gv[4*K];
+    for (int j = 0; j < M; j++) { ei[j] = 3*j; ev[j] = -1; }
+    ei[M] = 3*M; ev[M] = 1;
+    c[3*M] = -1;
+    const double u = 1, v = .5, u1 = .3, v1 = 1;
+    for (int j = 0; j < M; j++) {
+        double q = 1 + .1*(j%3), r = 1 + .5*(j%2);
+        int a = 3*j, b = 3*j+1, w = 3*j+2, o = 6*j;
+        gp[o] = g;
+        gi[g] = a; gv[g++] = u;       gi[g] = b; gv[g++] = v;
+        gp[o+1] = g;
+        gi[g] = a; gv[g++] = u1;      gi[g] = b; gv[g++] = v1;
+        gp[o+2] = g;
+        gi[g] = w; gv[g++] = q;
+        gp[o+3] = g;
+        gi[g] = a; gv[g++] = -r*u;    gi[g] = b; gv[g++] = -r*v;
+        gp[o+4] = g;
+        gi[g] = a; gv[g++] = -r*u1;   gi[g] = b; gv[g++] = -r*v1;
+        gp[o+5] = g;
+        gi[g] = w; gv[g++] = r*q;
+        h[o] = 3; h[o+1] = .2; h[o+2] = .1;
+        h[o+3] = 3; h[o+4] = .1; h[o+5] = .2;
+    }
+    gp[K] = g;
+    SocpCsr E = {1,N,ep,ei,ev}, G = {K,N,gp,gi,gv};
+    SocpCone cones[2*M];
+    for (int k = 0; k < 2*M; k++) cones[k] = (SocpCone){1,3,NULL};
+    double x[N] = {0}, y[1] = {0}, z[K] = {0};
+    SocpBudget budget = {.deadline = -1, .remaining = 1000};
+    int rc = socp_solve_paired_csr(&E,d,c,2*M,cones,&G,h,1e-7,1e-7,400,x,y,z,&budget);
+    check(rc == 0, "paired barrier converges");
+    double pobj = 0, dobj = 0, row = 0;
+    for (int j = 0; j < N; j++) pobj += c[j]*x[j];
+    for (int q = ep[0]; q < ep[1]; q++) row += ev[q]*x[ei[q]];
+    close_enough_tol(row,0,1e-8,"equality row");
+    double stationarity[N];
+    memcpy(stationarity,c,sizeof(stationarity));
+    for (int q = ep[0]; q < ep[1]; q++) stationarity[ei[q]] += ev[q]*y[0];
+    for (int i = 0; i < K; i++) {
+        dobj -= h[i]*z[i];
+        for (int q = gp[i]; q < gp[i+1]; q++) stationarity[gi[q]] -= gv[q]*z[i];
+    }
+    for (int j = 0; j < N; j++) close_enough_tol(stationarity[j],0,1e-6,"stationarity");
+    for (int k = 0; k < 2*M; k++) {
+        double s[3], zc = z[3*k], zr = hypot(z[3*k+1],z[3*k+2]);
+        for (int i = 0; i < 3; i++) {
+            s[i] = h[3*k+i];
+            for (int q = gp[3*k+i]; q < gp[3*k+i+1]; q++) s[i] += gv[q]*x[gi[q]];
+        }
+        check(s[0] > hypot(s[1],s[2]), "primal cone slack is interior");
+        check(zc >= zr - 1e-7, "multiplier lies in the dual cone");
+    }
+    check(pobj < -1, "load is pushed away from the origin");
+    close_enough_tol(pobj,dobj,1e-6,"strong duality");
+    /* Break one reflected row: the structure is gone, outputs stay untouched. */
+    double saved = gv[gp[3]];
+    gv[gp[3]] *= 1.5;
+    double x2[N] = {0}, y2[1] = {0}, z2[K] = {0};
+    rc = socp_solve_paired_csr(&E,d,c,2*M,cones,&G,h,1e-7,1e-7,400,x2,y2,z2,&budget);
+    check(rc != 0, "a broken pair is declined");
+    int untouched = 1;
+    for (int j = 0; j < N; j++) if (x2[j] != 0) untouched = 0;
+    check(untouched, "declined model leaves outputs untouched");
+    gv[gp[3]] = saved;
+}
+
 /* T369: adding a redundant row must preserve the SOS2 integer optimum.
  * The weighted case makes the pair crossing the branch split uniquely best. */
 static void test_t369(void) {
@@ -24956,6 +25030,7 @@ static void test_t369(void) {
 /* test runner: executes all tests and prints the pass/fail summary. */
 int main(void) {
     test_t369();
+    test_t370();
     test_t368();
     test_t367();
     test_t366();

@@ -470,6 +470,44 @@ era `2.14e-6`. Il prototipo ha raggiunto il limite di 60 s con
 0,97 GiB di RSS. Il CBF originale resta senza un ottimo verificato
 entro il budget.
 
+#### Barriera a coppie nel solver: db-plate-yield-line verificata
+
+Il percorso a coppie di coni di Lorentz è ora nel solver, attivo solo con
+`--wide-kkt` (`GMB_SOCP_LDL_WIDE`). La sostituzione degli alias lavora sul
+modello ridotto (110.170 colonne, 61.602 uguaglianze, 220.338 righe di cono)
+e vi prova solo `socp_solve_paired_csr`; se la struttura manca, si torna al
+modello originale e all'instradamento di prima, con la riduzione degli
+epigrafi per chainsing. L'ordinamento è `spqd_analyze_amd` (grado esterno
+`|Le \ Lp|` esatto, assorbimento, righe dense in coda), senza dipendenze
+esterne. Dopo il passo tangente i primi due passi di ricentratura riusano la
+fattorizzazione precedente (correttore a corda) e ne chiedono una nuova solo
+se la ricerca di linea fallisce; il tetto di iterazioni del percorso è
+`4 × max_iter`, perché ogni iterazione costa circa 0,12 s.
+
+Misurato il **2026-12-24** con il runner ufficiale, un thread, `1e-8`,
+limite 60 s, export pulito di `e36c9d8` con questi file:
+
+| Istanza | Solve (s) | Parete (s) | RSS (GiB) | Esito |
+|---|---:|---:|---:|---|
+| `db-plate-yield-line` | 48,654 | 49,653 | 0,91 | verificata |
+| `chainsing-50000-1` | 0,110 | — | 0,55 | verificata |
+| `chainsing-50000-2` | 0,088 | — | 0,45 | verificata |
+| `chainsing-50000-3` | 0,062 | — | 0,36 | verificata |
+| `db-joint-soerensen` | — | 60 | 2,49 | limite di tempo, come prima |
+
+Su db-plate: obiettivo `-0,25588271329`, residuo primale `5.4e-13`, duale
+`2.6e-9`, complementarità `5.0e-9`, gap `2.5e-9`. Il margine sul limite è
+di circa 11 s. Senza il correttore a corda, la stessa base a 40 s era a
+`mu=4.7e-11`, con il correttore a `1.3e-11`.
+
+Limite noto: a tolleranza `1e-8` su modelli minuscoli con questa struttura
+(test T370, 12 coni) il percorso si ferma a `mu≈8e-11`; a `1e-7` converge in
+42 iterazioni. Il metodo è sensibile al rumore numerico: il dylib del
+prototipo del 23 dicembre (213 iterazioni) non è riproducibile dai
+sorgenti e lo stesso algoritmo ha dato tra 135 e oltre 400 iterazioni a
+seconda dell'ordinamento. Una singola esecuzione verificata non esclude
+variazioni.
+
 ## Pilota QP Mittelmann
 
 Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con
