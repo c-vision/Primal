@@ -1607,15 +1607,21 @@ done:
 /* Reusable left-looking LDL on an elimination tree. Quasi-definiteness,
  * supplied by the caller's signed diagonal shift, allows fixed 1x1 pivots.
  * This is deliberately separate from the general static 2x2 LDL backend. */
+struct SpSuper;
+static void sn_free(struct SpSuper *S);
+static int sn_numeric(SpQd *F, double regularization);
+static int sn_solve(SpQd *F, double *rhs);
 struct SpQd {
     int n, nz, ready;
     int *ap, *ai, *map, *perm, *parent, *lp, *li, *count, *mark, *path, *pattern;
     int *sign, *reachp, *reachi, *dense_start;
     double *ax, *lx, *d, *scale, *work;
+    struct SpSuper *sn;   /* supernodal storage; when set, lp/li/lx are unused */
 };
 
 void spqd_free(SpQd *F) {
     if (!F) return;
+    sn_free(F->sn);
     free(F->ap); free(F->ai); free(F->map); free(F->perm); free(F->parent);
     free(F->lp); free(F->li); free(F->count); free(F->mark); free(F->path);
     free(F->pattern); free(F->sign); free(F->ax); free(F->lx); free(F->d);
@@ -1693,6 +1699,11 @@ static SpQd *spqd_build(int n, const int *Ap, const int *Ai, const int *sign,
         F->lp[j+1] = F->lp[j]+F->count[j];
     }
     size_t lnz = (size_t)(F->lp[n] > 0 ? F->lp[n] : 1);
+    if (getenv("GMB_DBG_NT")) {
+        double flops = 0, widest = 0;
+        for (int j = 0; j < n; j++) { flops += (double)F->count[j]*F->count[j]; if (F->count[j] > widest) widest = F->count[j]; }
+        fprintf(stderr,"[ldl] n=%d nnz(A)=%d nnz(L)=%zu flops~%.3g widest column=%.0f\n",n,F->ap[n],lnz,flops,widest);
+    }
     F->li = (int *)malloc(lnz*sizeof(int));
     F->lx = (double *)malloc(lnz*sizeof(double));
     F->reachp = (int *)malloc(((size_t)n + 1)*sizeof(int));
@@ -1781,6 +1792,11 @@ static int spqd_factor_impl(SpQd *F, const double *Ax, double regularization, in
     } else {
         for (int j = 0; j < n; j++) F->scale[j] = 1.0;
     }
+    if (F->sn) {
+        int rc = sn_numeric(F, regularization);
+        F->ready = rc == 0;
+        return rc;
+    }
     memset(F->count,0,(size_t)n*sizeof(*F->count));
     memset(F->work,0,(size_t)n*sizeof(*F->work));
     for (int k = 0; k < n; k++) {
@@ -1831,6 +1847,7 @@ int spqd_factor_unscaled(SpQd *F, const double *Ax) {
 
 int spqd_solve(SpQd *F, double *rhs) {
     if (!F || !F->ready || !rhs) return -1;
+    if (F->sn) return sn_solve(F, rhs);
     int n = F->n;
     for (int k = 0; k < n; k++) F->work[k] = rhs[F->perm[k]]*F->scale[k];
     for (int j = 0; j < n; j++) for (int p = F->lp[j]; p < F->lp[j+1]; p++)
@@ -1841,6 +1858,491 @@ int spqd_solve(SpQd *F, double *rhs) {
     for (int j = 0; j < n; j++) if (!isfinite(F->work[j]*F->scale[j])) return -1;
     for (int j = 0; j < n; j++) rhs[F->perm[j]] = F->work[j]*F->scale[j];
     return 0;
+}
+
+/* ===================== supernodal sparse LDL' (quasi-definite) =====================
+ * Same factorization as spqd_factor_impl (equilibration, shift sign*reg on the scaled
+ * diagonal, fixed 1x1 pivots), computed on dense supernode panels so that the
+ * updates run as small matrix products instead of scalar sparse updates.
+ *
+ * Symbolic: minimum-degree order, postorder of the elimination tree, fundamental
+ * supernodes, relaxed amalgamation (a few explicit zeros for larger panels).
+ * Numeric: left-looking.  A supernode s with columns f..l and row list R (the
+ * columns first, then the rows below, ascending) owns a dense m x w panel.  Every
+ * earlier supernode d whose next row falls in f..l updates it:
+ *     C = L_d[rows >= f] * D_d * L_d[rows in f..l]'   (4x4 register tiles)
+ * then the panel is factored in column chunks, the trailing part of each chunk
+ * being a product of the same kind. */
+typedef struct SpSuper {
+    int ns, maxm;
+    int *first, *rp, *ri, *super_of;
+    size_t *xp;
+    double *x;
+    int *lap, *lai, *lsrc;
+    int *head, *next, *pos, *rel, *relrow;
+    double *cbuf, *lbuf, *tmp;
+    size_t ccap, lcap;
+} SpSuper;
+
+static void sn_free(struct SpSuper *S) {
+    if (!S) return;
+    free(S->first); free(S->rp); free(S->ri); free(S->super_of); free(S->xp);
+    free(S->x); free(S->lap); free(S->lai); free(S->lsrc); free(S->head);
+    free(S->next); free(S->pos); free(S->rel); free(S->relrow);
+    free(S->cbuf); free(S->lbuf); free(S->tmp); free(S);
+}
+
+static int sn_cmp_int(const void *a, const void *b) {
+    int x = *(const int *)a, y = *(const int *)b;
+    return (x > y) - (x < y);
+}
+
+/* post[k] = the node visited k-th in a postorder of the forest. */
+static int sn_postorder(int n, const int *parent, int *post) {
+    int *head = malloc((size_t)n*sizeof(*head)), *next = malloc((size_t)n*sizeof(*next));
+    int *stack = malloc((size_t)n*sizeof(*stack));
+    if (!head || !next || !stack) { free(head); free(next); free(stack); return -1; }
+    for (int j = 0; j < n; j++) head[j] = -1;
+    for (int j = n-1; j >= 0; j--) if (parent[j] >= 0) { next[j] = head[parent[j]]; head[parent[j]] = j; }
+    int k = 0;
+    for (int r = 0; r < n; r++) if (parent[r] < 0) {
+        int top = 0;
+        stack[top++] = r;
+        while (top) {
+            int v = stack[top-1], c = head[v];
+            if (c >= 0) { head[v] = next[c]; stack[top++] = c; }
+            else { post[k++] = v; top--; }
+        }
+    }
+    free(head); free(next); free(stack);
+    return k == n ? 0 : -1;
+}
+
+/* Permuted upper-triangular CSC (ap, ai) -> parent and column counts of L. */
+static void sn_etree(SpQd *F) {
+    int n = F->n;
+    for (int j = 0; j < n; j++) { F->parent[j] = -1; F->mark[j] = -1; F->count[j] = 0; }
+    for (int k = 0; k < n; k++) {
+        F->mark[k] = k;
+        for (int p = F->ap[k]; p < F->ap[k+1]; p++) {
+            int i = F->ai[p];
+            while (F->mark[i] != k) {
+                if (F->parent[i] < 0) F->parent[i] = k;
+                F->count[i]++; F->mark[i] = k; i = F->parent[i];
+            }
+        }
+    }
+}
+
+static void sn_permute(SpQd *F, const int *Ap, const int *Ai, const int *sign) {
+    int n = F->n;
+    for (int k = 0; k < n; k++) { F->path[F->perm[k]] = k; F->sign[k] = sign[F->perm[k]]; }
+    for (int j = 0; j <= n; j++) F->ap[j] = 0;
+    for (int j = 0; j < n; j++) for (int p = Ap[j]; p < Ap[j+1]; p++) {
+        int a = F->path[Ai[p]], b = F->path[j];
+        F->ap[(a > b ? a : b)+1]++;
+    }
+    for (int j = 0; j < n; j++) { F->ap[j+1] += F->ap[j]; F->count[j] = F->ap[j]; }
+    for (int j = 0; j < n; j++) for (int p = Ap[j]; p < Ap[j+1]; p++) {
+        int a = F->path[Ai[p]], b = F->path[j], col = a > b ? a : b;
+        int q = F->count[col]++;
+        F->ai[q] = a < b ? a : b; F->map[p] = q;
+    }
+}
+
+static int sn_symbolic(SpQd *F) {
+    const int n = F->n;
+    SpSuper *S = F->sn;
+    /* lower pattern by columns, each entry remembering its slot in F->ax */
+    S->lap = calloc((size_t)n+1, sizeof(int));
+    S->lai = malloc((size_t)(F->nz > 0 ? F->nz : 1)*sizeof(int));
+    S->lsrc = malloc((size_t)(F->nz > 0 ? F->nz : 1)*sizeof(int));
+    if (!S->lap || !S->lai || !S->lsrc) return -1;
+    for (int q = 0; q < F->nz; q++) S->lap[F->ai[q]+1]++;
+    for (int j = 0; j < n; j++) S->lap[j+1] += S->lap[j];
+    {
+        int *cur = F->mark;
+        for (int j = 0; j < n; j++) cur[j] = S->lap[j];
+        for (int j = 0; j < n; j++) for (int q = F->ap[j]; q < F->ap[j+1]; q++) {
+            int i = F->ai[q], at = cur[i]++;
+            S->lai[at] = j; S->lsrc[at] = q;
+        }
+    }
+    /* fundamental supernodes */
+    int *cf = malloc(((size_t)n+1)*sizeof(int)), *cw = malloc((size_t)n*sizeof(int));
+    int *cm = malloc((size_t)n*sizeof(int));
+    double *cz = malloc((size_t)n*sizeof(double));
+    if (!cf || !cw || !cm || !cz) { free(cf); free(cw); free(cm); free(cz); return -1; }
+    int top = 0;
+    for (int j = 0; j < n; j++) {
+        int start = !(j > 0 && F->parent[j-1] == j && F->count[j-1] == F->count[j]+1);
+        if (start) {
+            cf[top] = j; cw[top] = 1; cm[top] = F->count[j]+1; cz[top] = 0; top++;
+            continue;
+        }
+        /* extend the current supernode, then try to absorb it into nothing yet */
+        cw[top-1]++;
+    }
+    /* relaxed amalgamation: merge a supernode into the next one when it is its
+     * child and the explicit zeros stay small */
+    int ns = 0;
+    int *of = malloc((size_t)n*sizeof(int));
+    if (!of) { free(cf); free(cw); free(cm); free(cz); return -1; }
+    {
+        int base = top;
+        /* pass over the fundamental list building the amalgamated list in place */
+        int *nf = malloc(((size_t)base+1)*sizeof(int)), *nw = malloc((size_t)base*sizeof(int));
+        int *nm = malloc((size_t)base*sizeof(int));
+        double *nz = malloc((size_t)base*sizeof(double));
+        if (!nf || !nw || !nm || !nz) { free(nf); free(nw); free(nm); free(nz); free(of); free(cf); free(cw); free(cm); free(cz); return -1; }
+        for (int s = 0; s < base; s++) {
+            int f = cf[s], w = cw[s], m = cm[s];
+            double z = cz[s];
+            for (int j = f; j < f+w; j++) of[j] = ns;
+            nf[ns] = f; nw[ns] = w; nm[ns] = m; nz[ns] = z; ns++;
+            while (ns >= 2) {
+                int a = ns-2, b = ns-1;           /* a is the candidate child of b */
+                int last = nf[a]+nw[a]-1;
+                int par = F->parent[last];
+                if (par < nf[b] || par >= nf[b]+nw[b]) break;
+                int w2 = nw[a]+nw[b], m2 = nw[a]+nm[b];
+                double dense_a = (double)nw[a]*nm[a]-(double)nw[a]*(nw[a]-1)/2;
+                double dense_b = (double)nw[b]*nm[b]-(double)nw[b]*(nw[b]-1)/2;
+                double dense = (double)w2*m2-(double)w2*(w2-1)/2;
+                double zeros = dense-(dense_a-nz[a])-(dense_b-nz[b]);
+                double frac = dense > 0 ? zeros/dense : 0;
+                int ok = w2 <= 4 || (w2 <= 16 && frac < 0.8) || (w2 <= 48 && frac < 0.1) ||
+                         (w2 <= 256 && frac < 0.05);
+                if (!ok) break;
+                nf[a] = nf[a]; nw[a] = w2; nm[a] = m2; nz[a] = zeros;
+                for (int j = nf[b]; j < nf[b]+nw[b]; j++) of[j] = a;
+                ns--;
+            }
+        }
+        nf[ns] = n;
+        free(cf); free(cw); free(cm); free(cz);
+        cf = nf; cw = nw; cm = nm; cz = nz;
+    }
+    S->ns = ns;
+    S->first = cf;            /* ns+1 entries; cw/cm/cz are no longer needed */
+    S->super_of = of;
+    free(cw); free(cm); free(cz);
+    /* row lists */
+    int *schead = malloc((size_t)ns*sizeof(int)), *scnext = malloc((size_t)ns*sizeof(int));
+    int *below = malloc((size_t)n*sizeof(int));
+    int *mk = F->mark;
+    S->rp = malloc(((size_t)ns+1)*sizeof(int));
+    S->xp = malloc(((size_t)ns+1)*sizeof(size_t));
+    size_t ricap = (size_t)n+(size_t)F->nz/2+16, rilen = 0;
+    S->ri = malloc(ricap*sizeof(int));
+    if (!schead || !scnext || !below || !S->rp || !S->xp || !S->ri) { free(schead); free(scnext); free(below); return -1; }
+    for (int s = 0; s < ns; s++) schead[s] = -1;
+    for (int j = 0; j < n; j++) mk[j] = -1;
+    for (int s = ns-1; s >= 0; s--) {   /* children lists, increasing order */
+        int last = S->first[s+1]-1, par = F->parent[last];
+        if (par >= 0) { int ps = S->super_of[par]; scnext[s] = schead[ps]; schead[ps] = s; }
+    }
+    S->rp[0] = 0; S->xp[0] = 0;
+    S->maxm = 0;
+    for (int s = 0; s < ns; s++) {
+        int f = S->first[s], l = S->first[s+1]-1, cnt = 0;
+        for (int c = f; c <= l; c++) for (int q = S->lap[c]; q < S->lap[c+1]; q++) {
+            int r = S->lai[q];
+            if (r > l && mk[r] != s) { mk[r] = s; below[cnt++] = r; }
+        }
+        for (int ch = schead[s]; ch >= 0; ch = scnext[ch]) {
+            int cw0 = S->first[ch+1]-S->first[ch];
+            for (int q = S->rp[ch]+cw0; q < S->rp[ch+1]; q++) {
+                int r = S->ri[q];
+                if (r > l && mk[r] != s) { mk[r] = s; below[cnt++] = r; }
+            }
+        }
+        qsort(below, (size_t)cnt, sizeof(int), sn_cmp_int);
+        size_t need = rilen+(size_t)(l-f+1)+(size_t)cnt;
+        if (need > ricap) {
+            while (ricap < need) ricap *= 2;
+            int *grown = realloc(S->ri, ricap*sizeof(int));
+            if (!grown) { free(schead); free(scnext); free(below); return -1; }
+            S->ri = grown;
+        }
+        for (int c = f; c <= l; c++) S->ri[rilen++] = c;
+        memcpy(S->ri+rilen, below, (size_t)cnt*sizeof(int)); rilen += (size_t)cnt;
+        int m = (l-f+1)+cnt, w = l-f+1;
+        S->rp[s+1] = (int)rilen;
+        S->xp[s+1] = S->xp[s]+(size_t)m*(size_t)w;
+        if (m > S->maxm) S->maxm = m;
+    }
+    free(schead); free(scnext); free(below);
+    S->x = malloc((S->xp[ns] ? S->xp[ns] : 1)*sizeof(double));
+    S->head = malloc((size_t)ns*sizeof(int)); S->next = malloc((size_t)ns*sizeof(int));
+    S->pos = malloc((size_t)ns*sizeof(int)); S->rel = malloc((size_t)n*sizeof(int));
+    S->relrow = malloc(((size_t)S->maxm+1)*sizeof(int));
+    S->tmp = malloc(((size_t)S->maxm+1)*sizeof(double));
+    if (!S->x || !S->head || !S->next || !S->pos || !S->rel || !S->relrow || !S->tmp) return -1;
+    return 0;
+}
+
+/* C[i + j*nr], i >= j, = sum_k L[rb+i, k] * dv[k] * L[rb+j, k]  (L column-major, ld) */
+static void sn_syrk(const double *L, int ld, const double *dv, int kdim, int rb, int nr, int jn,
+                    double *C, double *LD) {
+    for (int k = 0; k < kdim; k++) {
+        const double *col = L+(size_t)k*ld+rb;
+        double dk = dv[k];
+        double *o = LD+(size_t)k*jn;
+        for (int j = 0; j < jn; j++) o[j] = col[j]*dk;
+    }
+    for (int j0 = 0; j0 < jn; j0 += 4) {
+        int jb = jn-j0 < 4 ? jn-j0 : 4;
+        for (int i0 = j0; i0 < nr; i0 += 4) {
+            int ib = nr-i0 < 4 ? nr-i0 : 4;
+            double acc[4][4] = {{0}};
+            if (ib == 4 && jb == 4) {
+                for (int k = 0; k < kdim; k++) {
+                    const double *a = L+(size_t)k*ld+rb+i0;
+                    const double *b = LD+(size_t)k*jn+j0;
+                    double b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
+                    for (int i = 0; i < 4; i++) {
+                        double ai = a[i];
+                        acc[i][0] += ai*b0; acc[i][1] += ai*b1;
+                        acc[i][2] += ai*b2; acc[i][3] += ai*b3;
+                    }
+                }
+            } else {
+                for (int k = 0; k < kdim; k++) {
+                    const double *a = L+(size_t)k*ld+rb+i0;
+                    const double *b = LD+(size_t)k*jn+j0;
+                    for (int i = 0; i < ib; i++) for (int j = 0; j < jb; j++) acc[i][j] += a[i]*b[j];
+                }
+            }
+            for (int j = 0; j < jb; j++) for (int i = 0; i < ib; i++)
+                C[(size_t)(i0+i)+(size_t)(j0+j)*nr] = acc[i][j];
+        }
+    }
+}
+
+static int sn_reserve(double **buf, size_t *cap, size_t need) {
+    if (*cap >= need) return 0;
+    double *grown = realloc(*buf, need*sizeof(double));
+    if (!grown) return -1;
+    *buf = grown; *cap = need;
+    return 0;
+}
+
+/* Columns per product chunk: bounds the temporary C to about 4M doubles. */
+static int sn_chunk(int nr) {
+    int jc = (int)((1<<22)/(nr > 1 ? nr : 1));
+    jc &= ~3;
+    return jc < 4 ? 4 : jc > 1024 ? 1024 : jc;
+}
+
+static int sn_numeric(SpQd *F, double reg) {
+    SpSuper *S = F->sn;
+    const int ns = S->ns;
+    const double *ax = F->ax, *sc = F->scale;
+    for (int s = 0; s < ns; s++) S->head[s] = -1;
+    for (int s = 0; s < ns; s++) {
+        const int f = S->first[s], l = S->first[s+1]-1, w = l-f+1;
+        const int *R = S->ri+S->rp[s];
+        const int m = S->rp[s+1]-S->rp[s];
+        double *B = S->x+S->xp[s];
+        memset(B, 0, (size_t)m*(size_t)w*sizeof(double));
+        for (int t = 0; t < m; t++) S->rel[R[t]] = t;
+        for (int c = f; c <= l; c++) {
+            double *col = B+(size_t)(c-f)*m, sct = sc[c];
+            for (int q = S->lap[c]; q < S->lap[c+1]; q++) {
+                int r = S->lai[q];
+                col[S->rel[r]] += ax[S->lsrc[q]]*sc[r]*sct;
+            }
+        }
+        for (int d = S->head[s], dn; d >= 0; d = dn) {
+            dn = S->next[d];
+            const int wd = S->first[d+1]-S->first[d];
+            const int *Rd = S->ri+S->rp[d];
+            const int md = S->rp[d+1]-S->rp[d];
+            const double *Bd = S->x+S->xp[d];
+            const int p0 = S->pos[d], n2 = md-p0;
+            int n1 = 0;
+            while (p0+n1 < md && Rd[p0+n1] <= l) n1++;
+            for (int t = 0; t < n2; t++) S->relrow[t] = S->rel[Rd[p0+t]];
+            const double *dd = F->d+S->first[d];
+            for (int j0 = 0; j0 < n1; ) {
+                int nr = n2-j0, jc = sn_chunk(nr), jn = n1-j0 < jc ? n1-j0 : jc;
+                if (sn_reserve(&S->cbuf, &S->ccap, (size_t)nr*(size_t)jn) ||
+                    sn_reserve(&S->lbuf, &S->lcap, (size_t)wd*(size_t)jn)) return -1;
+                sn_syrk(Bd, md, dd, wd, p0+j0, nr, jn, S->cbuf, S->lbuf);
+                for (int j = 0; j < jn; j++) {
+                    double *col = B+(size_t)(Rd[p0+j0+j]-f)*m;
+                    const double *cc = S->cbuf+(size_t)j*nr;
+                    for (int i = j; i < nr; i++) col[S->relrow[j0+i]] -= cc[i];
+                }
+                j0 += jn;
+            }
+            S->pos[d] = p0+n1;
+            if (p0+n1 < md) {
+                int target = S->super_of[Rd[p0+n1]];
+                S->next[d] = S->head[target]; S->head[target] = d;
+            }
+        }
+        /* factor the panel in column chunks */
+        enum { NB = 32 };
+        double yv[NB];
+        for (int c0 = 0; c0 < w; c0 += NB) {
+            int c1 = c0+NB < w ? c0+NB : w;
+            for (int t = c0; t < c1; t++) {
+                double *colt = B+(size_t)t*m;
+                int sg = F->sign[f+t];
+                double dk = colt[t]+sg*reg;
+                if (!(sg*dk > 1e-300) || !isfinite(dk)) return -1;
+                F->d[f+t] = dk;
+                for (int t2 = t+1; t2 < c1; t2++) yv[t2-t-1] = colt[t2];
+                double inv = 1.0/dk;
+                for (int r = t+1; r < m; r++) colt[r] *= inv;
+                for (int t2 = t+1; t2 < c1; t2++) {
+                    double y2 = yv[t2-t-1];
+                    double *c2 = B+(size_t)t2*m;
+                    for (int r = t2; r < m; r++) c2[r] -= colt[r]*y2;
+                }
+            }
+            if (c1 < w) {
+                const int kdim = c1-c0;
+                for (int j0 = c1; j0 < w; ) {
+                    int nr = m-j0, jc = sn_chunk(nr), jn = w-j0 < jc ? w-j0 : jc;
+                    if (sn_reserve(&S->cbuf, &S->ccap, (size_t)nr*(size_t)jn) ||
+                        sn_reserve(&S->lbuf, &S->lcap, (size_t)kdim*(size_t)jn)) return -1;
+                    sn_syrk(B+(size_t)c0*m, m, F->d+f+c0, kdim, j0, nr, jn, S->cbuf, S->lbuf);
+                    for (int j = 0; j < jn; j++) {
+                        double *col = B+(size_t)(j0+j)*m+j0;
+                        const double *cc = S->cbuf+(size_t)j*nr;
+                        for (int i = j; i < nr; i++) col[i] -= cc[i];
+                    }
+                    j0 += jn;
+                }
+            }
+        }
+        S->pos[s] = w;
+        if (w < m) {
+            int target = S->super_of[R[w]];
+            S->next[s] = S->head[target]; S->head[target] = s;
+        }
+    }
+    return 0;
+}
+
+static int sn_solve(SpQd *F, double *rhs) {
+    SpSuper *S = F->sn;
+    const int n = F->n, ns = S->ns;
+    double *work = F->work;
+    for (int k = 0; k < n; k++) work[k] = rhs[F->perm[k]]*F->scale[k];
+    for (int s = 0; s < ns; s++) {
+        const int f = S->first[s], w = S->first[s+1]-f;
+        const int *R = S->ri+S->rp[s];
+        const int m = S->rp[s+1]-S->rp[s];
+        const double *B = S->x+S->xp[s];
+        const int below = m-w;
+        double *restrict tmp = S->tmp;
+        for (int r = 0; r < below; r++) tmp[r] = 0.0;
+        for (int t = 0; t < w; t++) {
+            double xt = work[f+t];
+            if (xt == 0.0) continue;
+            const double *restrict col = B+(size_t)t*m;
+            for (int r = t+1; r < w; r++) work[f+r] -= col[r]*xt;
+            const double *restrict cb = col+w;
+            for (int r = 0; r < below; r++) tmp[r] += cb[r]*xt;
+        }
+        for (int r = 0; r < below; r++) work[R[w+r]] -= tmp[r];
+    }
+    for (int j = 0; j < n; j++) work[j] /= F->d[j];
+    for (int s = ns-1; s >= 0; s--) {
+        const int f = S->first[s], w = S->first[s+1]-f;
+        const int *R = S->ri+S->rp[s];
+        const int m = S->rp[s+1]-S->rp[s];
+        const double *B = S->x+S->xp[s];
+        const int below = m-w;
+        double *restrict tmp = S->tmp;
+        for (int r = 0; r < below; r++) tmp[r] = work[R[w+r]];
+        for (int t = w-1; t >= 0; t--) {
+            const double *restrict col = B+(size_t)t*m;
+            const double *restrict cb = col+w;
+            double acc = work[f+t], low = 0.0, up = 0.0;
+            for (int r = t+1; r < w; r++) low += col[r]*work[f+r];
+            for (int r = 0; r < below; r++) up += cb[r]*tmp[r];
+            work[f+t] = acc-low-up;
+        }
+    }
+    for (int j = 0; j < n; j++) if (!isfinite(work[j]*F->scale[j])) return -1;
+    for (int j = 0; j < n; j++) rhs[F->perm[j]] = work[j]*F->scale[j];
+    return 0;
+}
+
+/* Supernodal analysis: minimum degree, postorder, supernodes. tail rows are not
+ * supported (the fixed tail order is not kept by the postorder). */
+static SpQd *spqd_build_super(int n, const int *Ap, const int *Ai, const int *sign) {
+    if (n <= 0 || !Ap || !Ai || !sign || Ap[0] != 0) return NULL;
+    for (int j = 0; j < n; j++) {
+        if (Ap[j+1] < Ap[j] || (sign[j] != 1 && sign[j] != -1)) return NULL;
+        int diagonal = 0;
+        for (int p = Ap[j]; p < Ap[j+1]; p++) {
+            if (Ai[p] < 0 || Ai[p] > j) return NULL;
+            if (Ai[p] == j) diagonal++;
+        }
+        if (diagonal != 1) return NULL;
+    }
+    SpQd *F = calloc(1, sizeof(*F));
+    if (!F) return NULL;
+    F->n = n; F->nz = Ap[n];
+    F->perm = sym_quotient_order(n, Ap, Ai, 2);
+    F->ap = calloc((size_t)n+1, sizeof(int));
+    F->ai = malloc((size_t)F->nz*sizeof(int));
+    F->map = malloc((size_t)F->nz*sizeof(int));
+    F->ax = malloc((size_t)F->nz*sizeof(double));
+    F->parent = malloc((size_t)n*sizeof(int));
+    F->count = calloc((size_t)n, sizeof(int));
+    F->mark = malloc((size_t)n*sizeof(int));
+    F->path = malloc((size_t)n*sizeof(int));
+    F->sign = malloc((size_t)n*sizeof(int));
+    F->d = malloc((size_t)n*sizeof(double));
+    F->scale = malloc((size_t)n*sizeof(double));
+    F->work = calloc((size_t)n, sizeof(double));
+    F->sn = calloc(1, sizeof(*F->sn));
+    if (!F->perm || !F->ap || !F->ai || !F->map || !F->ax || !F->parent || !F->count ||
+        !F->mark || !F->path || !F->sign || !F->d || !F->scale || !F->work || !F->sn) {
+        spqd_free(F); return NULL;
+    }
+    sn_permute(F, Ap, Ai, sign);
+    sn_etree(F);
+    {
+        int *post = malloc((size_t)n*sizeof(int)), *np = malloc((size_t)n*sizeof(int));
+        if (!post || !np || sn_postorder(n, F->parent, post)) { free(post); free(np); spqd_free(F); return NULL; }
+        int identity = 1;
+        for (int k = 0; k < n; k++) if (post[k] != k) { identity = 0; break; }
+        if (!identity) {
+            for (int k = 0; k < n; k++) np[k] = F->perm[post[k]];
+            memcpy(F->perm, np, (size_t)n*sizeof(int));
+            sn_permute(F, Ap, Ai, sign);
+            sn_etree(F);
+        }
+        free(post); free(np);
+    }
+    if (sn_symbolic(F)) { spqd_free(F); return NULL; }
+    if (getenv("GMB_DBG_NT")) {
+        double flops = 0, entries = 0;
+        for (int s = 0; s < F->sn->ns; s++) {
+            double w = F->sn->first[s+1]-F->sn->first[s], m = F->sn->rp[s+1]-F->sn->rp[s];
+            flops += w*m*m; entries += w*m;
+        }
+        double exact = (double)n;
+        for (int j = 0; j < n; j++) exact += F->count[j];
+        fprintf(stderr,"[ldl-super] n=%d supernodes=%d nnz(L)=%.4g panel entries=%.4g flops~%.3g widest row list=%d\n",
+                n, F->sn->ns, exact, entries, flops, F->sn->maxm);
+    }
+    free(F->parent); F->parent = NULL;
+    free(F->mark); F->mark = NULL;
+    free(F->path); F->path = NULL;
+    return F;
+}
+
+SpQd *spqd_analyze_super(int n, const int *Ap, const int *Ai, const int *sign) {
+    return spqd_build_super(n, Ap, Ai, sign);
 }
 
 static void splu_ref_free(struct SpluRef *R);

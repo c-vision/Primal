@@ -24974,6 +24974,52 @@ static void test_t370(void) {
     gv[gp[3]] = saved;
 }
 
+/* T371: the supernodal LDL' reproduces the scalar one (same scaling, shift and
+ * pivot rule) on a quasi-definite grid KKT, and refuses a wrong-signed pivot. */
+static void test_t371(void) {
+    cur_name = "T371 supernodal LDL";
+    const int g = 70, n1 = g*g, n = 2*n1;
+    int *Ap = malloc((size_t)(n+1)*sizeof(int)), *Ai = malloc((size_t)n*4*sizeof(int));
+    double *Ax = malloc((size_t)n*4*sizeof(double));
+    int *sg = malloc((size_t)n*sizeof(int));
+    int nz = 0;
+    for (int j = 0; j < n1; j++) {
+        Ap[j] = nz; sg[j] = 1;
+        if (j/g > 0) { Ai[nz] = j-g; Ax[nz++] = -1; }
+        if (j%g > 0) { Ai[nz] = j-1; Ax[nz++] = -1; }
+        Ai[nz] = j; Ax[nz++] = 7.0+0.01*(j%17);
+    }
+    for (int i = 0; i < n1; i++) {
+        int col = n1+i;
+        Ap[col] = nz; sg[col] = -1;
+        Ai[nz] = i; Ax[nz++] = 1.0+0.1*(i%7);
+        if (i%g+1 < g) { Ai[nz] = i+1; Ax[nz++] = -1.0; }
+        Ai[nz] = col; Ax[nz++] = -0.5-0.05*(i%5);
+    }
+    Ap[n] = nz;
+    double *b = malloc((size_t)n*sizeof(double)), *x1 = malloc((size_t)n*sizeof(double));
+    double *x2 = malloc((size_t)n*sizeof(double));
+    for (int i = 0; i < n; i++) b[i] = sin(0.37*i)+1.0;
+    SpQd *A = spqd_analyze_large(n,Ap,Ai,sg), *B = spqd_analyze_super(n,Ap,Ai,sg);
+    check(A && B, "both analyses succeed");
+    if (A && B) {
+        check(spqd_factor(A,Ax,1e-8) == 0 && spqd_factor(B,Ax,1e-8) == 0, "both factor");
+        memcpy(x1,b,(size_t)n*sizeof(double)); memcpy(x2,b,(size_t)n*sizeof(double));
+        check(spqd_solve(A,x1) == 0 && spqd_solve(B,x2) == 0, "both solve");
+        double worst = 0, big = 0;
+        for (int i = 0; i < n; i++) { worst = fmax(worst,fabs(x1[i]-x2[i])); big = fmax(big,fabs(x1[i])); }
+        check(worst <= 1e-10*(1+big), "supernodal solution equals the scalar one");
+        check(spqd_factor_unscaled(B,Ax) == 0, "unscaled factorization");
+        /* a pivot of the wrong sign must be refused, as the scalar code does */
+        double saved = Ax[Ap[1]-1];
+        Ax[Ap[1]-1] = -saved;
+        check(spqd_factor(A,Ax,1e-8) != 0 && spqd_factor(B,Ax,1e-8) != 0, "wrong-signed pivot refused");
+        Ax[Ap[1]-1] = saved;
+    }
+    spqd_free(A); spqd_free(B);
+    free(Ap); free(Ai); free(Ax); free(sg); free(b); free(x1); free(x2);
+}
+
 /* T369: adding a redundant row must preserve the SOS2 integer optimum.
  * The weighted case makes the pair crossing the branch split uniquely best. */
 static void test_t369(void) {
@@ -25031,6 +25077,7 @@ static void test_t369(void) {
 int main(void) {
     test_t369();
     test_t370();
+    test_t371();
     test_t368();
     test_t367();
     test_t366();

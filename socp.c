@@ -797,6 +797,7 @@ static int tri3_to_csc(int ncol,const Tri3*t,int **op,int **oi,double **ov){
 struct SocpKkt {
     int N, original_N, cone_base, ncones, ready;
     double regularization, forcing;   /* 0: the built-in factor shift / 1e-8 solve gate */
+    double start_shift;   /* >0: starting-point margin as a fraction of the largest slack/multiplier */
     const SpMat *G;                   /* borrowed by the SOC3 spectral rows */
     double *frame;                    /* 5 numbers per SOC3: axis, eigenvalue weights, rho (NULL: no frame) */
     int *wide_aux;
@@ -907,7 +908,8 @@ static SocpKkt *socp_kkt_create_sp(int n, int p, const SpMat *E, int ncones,
             }
         }
     }
-    F->factor = large ? (spectral && extra==0 ? spqd_analyze_amd(N, F->ap, F->ai, sign)
+    F->factor = large ? (extra==0 ? (spectral ? spqd_analyze_amd(N, F->ap, F->ai, sign)
+                                              : spqd_analyze_super(N, F->ap, F->ai, sign))
                                               : spqd_analyze_tail(N, extra, F->ap, F->ai, sign))
                       : spqd_analyze(N, F->ap, F->ai, sign);
     if (!F->factor) goto fail;
@@ -1007,9 +1009,11 @@ static int socp_kkt_update_packed(SocpKkt *F, const double *blocks, const size_t
     }
     if(F->frame)qd_spectral_rows(F);
     double reg=F->frame ? (F->regularization>0 ? F->regularization : 1e-9)
+                        : F->regularization>0 ? F->regularization
                         : F->N>=100000 ? 1e-12 : 1e-10;
     F->ready=spqd_factor(F->factor,F->ax,reg)==0;
     if(!F->ready&&F->frame)F->ready=spqd_factor(F->factor,F->ax,1e-7)==0;
+    else if(!F->ready&&F->regularization>0&&reg<1e-7)F->ready=spqd_factor(F->factor,F->ax,1e-7)==0;
     else if(!F->ready&&reg<1e-10)F->ready=spqd_factor(F->factor,F->ax,1e-10)==0;
     return F->ready ? 0 : -1;
 }
@@ -2205,8 +2209,13 @@ int socp_solve_sparse_csr_budget(int n,int p,const SocpCsr *E,const double *d,co
     if(experimental && p>=1000 && (size_t)n+p+G->rows>=100000) {
         for(int k=0;k<ncones;k++) if(cones[k].type!=0 && cones[k].nmem>NT_MAXK) wide++;
     }
-    if(!wide)return socp_solve_sparse_impl(n,p,NULL,d,c,ncones,cones,NULL,h,
-                                  tol_gap,tol_feas,max_iter,x,y,lam,allow_qd,E,G,budget);
+    if(!wide) {
+        /* Large models take the symmetric KKT with the large-matrix ordering
+         * (the dense-row-safe quotient order) even without wide cones. */
+        int mode=experimental&&p>=1000&&(size_t)n+p+G->rows>=100000?2:allow_qd;
+        return socp_solve_sparse_impl(n,p,NULL,d,c,ncones,cones,NULL,h,
+                                      tol_gap,tol_feas,max_iter,x,y,lam,mode,E,G,budget);
+    }
     SocpCsr scaled=*G;
     const int nnz=G->ptr[G->rows];
     scaled.val=malloc((size_t)nnz*sizeof(*scaled.val));
@@ -2344,16 +2353,24 @@ static int socp_qd_start(SocpKkt *qd, int n, int p, int K, const double *d,
     memset(rhs+n,0,(size_t)(p+K)*sizeof(*rhs));
     if (socp_kkt_solve(qd,rhs)) return 0;
 
+    double margin[2] = {0.1,0.1};
+    if (qd->start_shift > 0) {
+        /* Data of very different scales: a fixed margin leaves blocks on the
+         * boundary and the first ratio tests allow steps of about 1e-4. */
+        margin[0] = fmax(0.1,qd->start_shift*maxabs(trial_s,K));
+        margin[1] = fmax(0.1,qd->start_shift*maxabs(rhs+n+p,K));
+    }
     for (int k = 0, off = 0; k < nc; off += cones[k++].nmem) {
         int dim = cones[k].nmem;
         for (int side = 0; side < 2; side++) {
             double *v = (side ? rhs+n+p : trial_s)+off;
+            double m = margin[side];
             if (cones[k].type == 0) {
-                for (int i = 0; i < dim; i++) v[i] = fmax(v[i],0.1);
+                for (int i = 0; i < dim; i++) v[i] = fmax(v[i],m);
             } else {
                 double norm = 0.0;
                 for (int i = 1; i < dim; i++) norm = hypot(norm,v[i]);
-                v[0] = fmax(v[0],norm+0.1);
+                v[0] = fmax(v[0],norm+m);
             }
         }
     }
@@ -2428,6 +2445,14 @@ static int socp_solve_sparse_impl(int n,int p,const double *E,const double *d,co
         if(!large_qd&&cones[k].type!=0&&cones[k].nmem>NT_MAXK) qd_enabled=0;
     if(qd_enabled){
         qd=socp_kkt_create_sp(n,p,&SE,ncones,cones,&SG,large_qd,0);
+        if(qd&&large_qd) {
+            /* Large models whose cones are all small: a shift the factor can
+             * always take, a solve tolerance that keeps the dual residual
+             * moving, and a starting point scaled to the data. */
+            int small_cones=1;
+            for(int k=0;k<ncones;k++) if(cones[k].type!=0&&cones[k].nmem>NT_MAXK) small_cones=0;
+            if(small_cones){qd->regularization=1e-8;qd->forcing=2e-8;qd->start_shift=0.1;}
+        }
         if(qd) Qw=malloc((qoff[ncones]>0?qoff[ncones]:1)*sizeof(*Qw));
         if(!qd||!Qw) qd_enabled=0; /* existing engine remains available */
     }

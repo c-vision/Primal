@@ -508,6 +508,35 @@ sorgenti e lo stesso algoritmo ha dato tra 135 e oltre 400 iterazioni a
 seconda dell'ordinamento. Una singola esecuzione verificata non esclude
 variazioni.
 
+#### LDL a supernodi e db-joint-soerensen
+
+`spqd_analyze_super` fattorizza la stessa matrice quasi definita della LDL
+scalare (stessa equilibratura, stesso spostamento `segno × reg` sulla
+diagonale scalata, stesso rifiuto di un pivot di segno sbagliato), ma su
+pannelli densi: ordinamento a grado minimo, postordine dell'albero di
+eliminazione, supernodi fondamentali con amalgamazione rilassata, aggiornamenti
+come prodotti a tile 4×4 e sostituzione per pannelli. Il test T371 confronta
+le due soluzioni su una KKT a griglia.
+
+Misurato il **2026-12-24** con un harness a parte (non incluso nel repo) su
+matrici KKT a griglia, un thread, `-O2`:
+
+| Matrice | n | LDL scalare | LDL a supernodi | Differenza delle soluzioni |
+|---|---:|---:|---:|---:|
+| griglia 2D 400×400 | 320.000 | 4,24 s | **0,09 s** | `6e-15` |
+| griglia 3D 30³ | 54.000 | 7,74 s | **0,38 s** | `6e-14` |
+| griglia 3D 45³ | 182.250 | 262,7 s | **5,94 s** | `1e-13` |
+
+Il percorso è attivo per la KKT simmetrica dei modelli grandi con soli coni
+piccoli sotto `--wide-kkt` (`allow_qd=2`): analisi con ordinamento "large"
+(prima `sym_amd`, che su db-joint non finiva una iterazione in oltre 100 s),
+regolarizzazione `1e-8`, `forcing` `2e-8` e punto iniziale con margine pari a
+0,1 volte la scala dei dati. Su `db-joint-soerensen` (n=4,43 milioni, 26,3
+milioni di nonzeri in L) il solver ora esegue iterazioni di 0,65–1,4 s e porta
+il gap da `3.9e5` a `0.8` in 50 s, ma non converge a `1e-8`: la residuo duale
+si ferma a `3e-7` e dopo un secondo tentativo esce con errore. L'esito sul
+runner resta `wall_timeout` a 60 s, con 5,0 GiB di RSS (prima 2,3 GiB).
+
 ## Pilota QP Mittelmann
 
 Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con
