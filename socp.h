@@ -75,6 +75,12 @@ int socp_solve_paired_csr(const SocpCsr *E, const double *d, const double *c, in
                           double tg, double tf, int maxit, double *x, double *y, double *lm,
                           SocpBudget *budget);
 
+/* Validate a lifted point in the unreduced sparse conic model. */
+int socp_check_csr(const SocpCsr *E, const double *d, const double *c,
+                   int nc, const SocpCone *cones, const SocpCsr *G, const double *h,
+                   const double *x, const double *y, const double *lm,
+                   double gap_tol, double feas_tol);
+
 /* Internal cone ratio test, shared by both engines; exposed for exact
  * geometric regression tests. type 0 = R+, type 1 = SOC. */
 double socp_step_len(const double *v, const double *dv, int type, int k);

@@ -43,6 +43,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <float.h>
+#include <limits.h>
 #include <string.h>
 /* M_PI is a POSIX/BSD extension, not standard C: glibc hides it under strict
  * ISO mode (__STRICT_ANSI__, i.e. -std=c99). Define a portable fallback. */
@@ -24937,8 +24938,8 @@ static void test_t370(void) {
     for (int k = 0; k < 2*M; k++) cones[k] = (SocpCone){1,3,NULL};
     double x[N] = {0}, y[1] = {0}, z[K] = {0};
     SocpBudget budget = {.deadline = -1, .remaining = 1000};
-    int rc = socp_solve_paired_csr(&E,d,c,2*M,cones,&G,h,1e-7,1e-7,400,x,y,z,&budget);
-    check(rc == 0, "paired barrier converges");
+    int rc = socp_solve_paired_csr(&E,d,c,2*M,cones,&G,h,1e-7,1e-7,INT_MAX,x,y,z,&budget);
+    check(rc == 0, "paired barrier converges with the uncapped iteration setting");
     double pobj = 0, dobj = 0, row = 0;
     for (int j = 0; j < N; j++) pobj += c[j]*x[j];
     for (int q = ep[0]; q < ep[1]; q++) row += ev[q]*x[ei[q]];
@@ -24962,6 +24963,13 @@ static void test_t370(void) {
     }
     check(pobj < -1, "load is pushed away from the origin");
     close_enough_tol(pobj,dobj,1e-6,"strong duality");
+    check(socp_check_csr(&E,d,c,2*M,cones,&G,h,x,y,z,1e-7,1e-7),
+          "the original coefficients verify the certificate");
+    double saved_dual = y[0];
+    y[0] += 1e-4;
+    check(!socp_check_csr(&E,d,c,2*M,cones,&G,h,x,y,z,1e-7,1e-7),
+          "a multiplier with changed stationarity is rejected");
+    y[0] = saved_dual;
     /* Break one reflected row: the structure is gone, outputs stay untouched. */
     double saved = gv[gp[3]];
     gv[gp[3]] *= 1.5;

@@ -3196,6 +3196,90 @@ static int polish_support(const SpMat *E,const SpMat *G,int n,int p,int K,
 }
 
 
+int socp_check_csr(const SocpCsr *E, const double *d, const double *c,
+                   int nc, const SocpCone *cones, const SocpCsr *G, const double *h,
+                   const double *x, const double *y, const double *lm,
+                   double gap_tol, double feas_tol) {
+    int n = E->cols;
+    double *work = calloc((size_t)2 * n, sizeof(*work));
+    if (!work) return 0;
+    double *et = work, *gt = et + n;
+    double primal = 0.0, primal_error = 0.0, dual = 0.0, dual_error = 0.0;
+    double cone_product = 0.0, cone_spill = 0.0, row_product = 0.0;
+    int ok = 0;
+    for (int j = 0; j < n; j++) {
+        if (!isfinite(x[j])) goto done;
+        primal = fma(c[j], x[j], primal);
+    }
+    for (int i = 0; i < E->rows; i++) {
+        double activity = 0.0;
+        if (!isfinite(y[i])) goto done;
+        for (int q = E->ptr[i]; q < E->ptr[i+1]; q++) {
+            int j = E->idx[q];
+            activity = fma(E->val[q], x[j], activity);
+            et[j] = fma(E->val[q], y[i], et[j]);
+        }
+        if (!isfinite(activity)) goto done;
+        double residual = activity - d[i];
+        primal_error = fmax(primal_error, fabs(residual) / (1 + fmax(fabs(activity), fabs(d[i]))));
+        row_product = fma(-residual, y[i], row_product);
+        dual = fma(-d[i], y[i], dual);
+    }
+    for (int k = 0, o = 0; k < nc; k++) {
+        int m = cones[k].nmem;
+        if (cones[k].type != 0 && cones[k].type != 1) goto done;
+        double head = 0.0, tail = 0.0, dual_tail = 0.0;
+        for (int j = 0; j < m; j++) {
+            int i = o+j;
+            double activity = h[i];
+            if (!isfinite(lm[i])) goto done;
+            for (int q = G->ptr[i]; q < G->ptr[i+1]; q++) {
+                int col = G->idx[q];
+                activity = fma(G->val[q], x[col], activity);
+                gt[col] = fma(G->val[q], lm[i], gt[col]);
+            }
+            if (!isfinite(activity)) goto done;
+            qd_accumulate(&cone_product, &cone_spill, activity, lm[i]);
+            dual = fma(-h[i], lm[i], dual);
+            if (cones[k].type == 0) {
+                primal_error = fmax(primal_error, -activity / (1 + fabs(h[i])));
+                dual_error = fmax(dual_error, -lm[i] / (1 + fabs(lm[i])));
+            } else if (j == 0) {
+                head = activity;
+            } else {
+                tail = hypot(tail, activity);
+                dual_tail = hypot(dual_tail, lm[i]);
+            }
+        }
+        if (cones[k].type == 1) {
+            if (!isfinite(tail) || !isfinite(dual_tail)) goto done;
+            primal_error = fmax(primal_error, (tail-head) / (1 + fmax(tail, fabs(head))));
+            dual_error = fmax(dual_error, (dual_tail-lm[o]) / (1 + fmax(dual_tail, fabs(lm[o]))));
+        }
+        o += m;
+    }
+    double norm = 0.0, stationarity = 0.0;
+    for (int j = 0; j < n; j++) {
+        double residual = c[j]+et[j]-gt[j];
+        if (!isfinite(residual)) goto done;
+        norm = fmax(norm, fmax(fabs(c[j]), fmax(fabs(et[j]), fabs(gt[j]))));
+        stationarity = fmax(stationarity, fabs(residual));
+    }
+    dual_error = fmax(dual_error, stationarity / (1 + norm));
+    double gap = primal-dual, scale = 1 + fmax(fabs(primal), fabs(dual));
+    double product = cone_product + cone_spill + row_product;
+    ok = isfinite(gap) && isfinite(product) && primal_error <= feas_tol && dual_error <= feas_tol &&
+         fabs(gap) <= gap_tol*scale &&
+         fmax(fabs(product), fabs(gap-product)) <= gap_tol*scale;
+    if (!ok && getenv("GMB_DBG_NT"))
+        fprintf(stderr, "[lifted KKT] primal %.3g dual %.3g gap %.3g comp %.3g\n",
+                primal_error, dual_error, fabs(gap)/scale,
+                fmax(fabs(product), fabs(gap-product))/scale);
+done:
+    free(work);
+    return ok;
+}
+
 int socp_solve_paired_csr(const SocpCsr *E,const double *d,const double *c,int nc,
     const SocpCone *cones,const SocpCsr *G,const double *h,double tg,double tf,int maxit,
     double *x,double *y,double *lm,SocpBudget *budget) {
@@ -3241,7 +3325,9 @@ int socp_solve_paired_csr(const SocpCsr *E,const double *d,const double *c,int n
     }
     qd=barrier_condensed_create(n,p,&SE,&SG,nc,cones,data);
     if(!qd)goto done;
-    for(int it=0;it<4*maxit && socp_take_iteration(budget);it++){
+    /* iter_cap uses INT_MAX when the public iteration limit is disabled. */
+    const int limit = maxit > INT_MAX / 4 ? INT_MAX : maxit > 0 ? 4 * maxit : 0;
+    for(int it=0;it<limit && socp_take_iteration(budget);it++){
         for(int o=0;o<K;o+=3) {
             double det=nt_det_stable(s+o,3);
             if(!(det>0))goto done;

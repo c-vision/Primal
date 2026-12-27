@@ -254,7 +254,17 @@ static int conic_sparse_run(int n,int p,ConicMatrix *E,const double *d,const dou
     if(!allow_qd||p<1000||!getenv("GMB_SOCP_LDL_WIDE"))
         return conic_sparse_direct(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,allow_qd,budget);
     int rc=conic_alias_sparse(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,allow_qd,budget,3);
-    if(rc==0)return 0;
+    if(rc==0) {
+        /* Substitution can magnify errors during dual recovery. Check the
+         * lifted point on the original rows before publishing it. */
+        SocpCsr er={0}, gr={0};
+        int K=0;
+        for(int k=0;k<nc;k++)K+=cones[k].nmem;
+        int verified=!conic_matrix_csr(E,p,&er)&&!conic_matrix_csr(G,K,&gr)&&
+            socp_check_csr(&er,d,c,nc,cones,&gr,h,x,y,lm,tg,tf);
+        conic_csr_free(&er);conic_csr_free(&gr);
+        if(verified)return 0;
+    }
     return conic_sparse_direct(n,p,E,d,c,nc,cones,G,h,tg,tf,maxit,x,y,lm,allow_qd,budget);
 }
 static int conic_dense_run(int n,int p,ConicMatrix *E,const double *d,const double *c,

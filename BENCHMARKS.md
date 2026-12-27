@@ -357,22 +357,44 @@ verifica.
 [Protocollo](docs/mittelmann.md#wide-cone-augmented-kkt) ·
 [Derivazione](algorithms/socp_symmetric_kkt.md#fixed-axis-rotated-epigraphs)
 
+### Verifica corrente dei casi chainsing
+
+Il **2026-12-26** il runner ha ripetuto i tre casi con un processo per
+solver e istanza, un thread, verifica a `1e-8`, 60 s e 8 GiB. La build
+Primal include la verifica dopo il ripristino degli alias e la correzione
+del limite di iterazioni per la barriera a coppie. La tabella del
+[README](README.md#mittelmann-large-socp) riporta tempi e memoria.
+
+| Istanza | Errore massimo Primal | Errore massimo Clarabel 0.11.1 |
+|---|---:|---:|
+| `chainsing-50000-1` | `1.17e-12` | `3.85e-9` |
+| `chainsing-50000-2` | `5.33e-13` | `8.38e-9` |
+| `chainsing-50000-3` | `2.34e-12` | `7.21e-8` |
+
+Clarabel ha terminato `-2` e `-3` con `AlmostSolved`. Il punto di `-2`
+supera la verifica sul CBF originale. Su `-3` la complementarità supera
+la tolleranza richiesta.
+
 ### Verifica delle istanze db entro 60 s
 
-Misurata il **2026-12-22** su Apple M5 Max con Apple clang 21 a `-O2`
-e Clarabel 0.11.1. I commit Primal `875044d` per `db-joint-soerensen`
-e `639bfe9` per `db-plate-yield-line` hanno gli stessi sorgenti del
-solver. Una prova per solver e istanza sul CBF originale, un thread,
-60 s nel solver e di parete,
-8 GiB per processo. Il runner usa `--wide-kkt` per Primal e verifica
-gli errori scalati a `1e-8`.
+Misurata il **2026-12-26** su Apple M5 Max con Apple clang 21 a `-O2`
+e Clarabel 0.11.1. Una prova per solver e istanza sul CBF originale,
+un thread, 60 s nel solver e di parete, 8 GiB per processo. Il runner
+usa `--wide-kkt` per Primal e verifica gli errori scalati a `1e-8`.
+La prova di `db-joint-soerensen` include la LDL a supernodi di `178be1b`
+e il controllo dopo il ripristino degli alias. La prova di
+`db-plate-yield-line` include anche la correzione del limite di iterazioni.
 
 | Istanza | Solver | Esito | Solve (s) | Parete (s) | Picco RSS (GiB) | Errore massimo di verifica |
 |---|---|---|---:|---:|---:|---:|
-| db-joint-soerensen | Primal | Timeout in solve | — | 60.056 | 2.16 | — |
-| db-joint-soerensen | Clarabel | NumericalError | 42.125 | 45.171 | 3.58 | — |
-| db-plate-yield-line | Primal | Timeout in solve | — | 60.012 | 0.56 | — |
-| db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.111 | 7.991 | 0.90 | `1.39e-03` |
+| db-joint-soerensen | Primal | Timeout in solve | — | 60.060 | 4.58 | — |
+| db-joint-soerensen | Clarabel | NumericalError | 41.994 | 45.052 | 3.58 | — |
+| db-plate-yield-line | Primal | Ottimo verificato | 48.524 | 49.503 | 0.91 | `4.97e-9` |
+| db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.024 | 7.860 | 0.90 | `1.39e-3` |
+
+Sul CBF di `db-plate-yield-line`, Primal ha obiettivo `−0.2558827132915837`,
+residuo primale `5.42e-13`, residuo duale `2.65e-9`, gap relativo `2.47e-9`
+e complementarità `4.97e-9`.
 
 Per riprodurre le prove, usare `--cases db-joint-soerensen db-plate-yield-line`
 e `--runs 1` nel comando del [protocollo di verifica](docs/mittelmann.md#wide-cone-augmented-kkt).
@@ -392,8 +414,8 @@ all'iterazione 83 il gap interno era `2.15e-3` e la complementarità
 Su `db-plate-yield-line`, le sostituzioni lasciano uguaglianze omogenee
 e un punto iniziale strettamente ammissibile. Una barriera primale ha
 raggiunto un gap interno di `8.47e-5` prima del limite di 60 s. I dati
-di questo profilo provengono da prototipi separati. Per entrambe le
-istanze l'ottimo resta da verificare a `1e-8` sul CBF originale.
+di questo profilo provengono da prototipi separati. In queste prove
+nessuna delle due istanze ha raggiunto un ottimo verificato a `1e-8`.
 
 Il **2026-12-21** la rifinitura semiliscia ha usato
 l'equazione `z = Π_K(z − s)` sul punto omogeneo rinormalizzato. Su
@@ -467,8 +489,7 @@ diretto è sceso a `4.35e-10`, con residui interni primale
 barriera `5.62e-13` teneva ancora la complementarità aggregata
 intorno a `3.3e-8`. Il miglior gap dopo la ricostruzione duale
 era `2.14e-6`. Il prototipo ha raggiunto il limite di 60 s con
-0,97 GiB di RSS. Il CBF originale resta senza un ottimo verificato
-entro il budget.
+0,97 GiB di RSS prima di ottenere un ottimo verificato sul CBF originale.
 
 #### Barriera a coppie nel solver: db-plate-yield-line verificata
 
@@ -481,8 +502,15 @@ epigrafi per chainsing. L'ordinamento è `spqd_analyze_amd` (grado esterno
 `|Le \ Lp|` esatto, assorbimento, righe dense in coda), senza dipendenze
 esterne. Dopo il passo tangente i primi due passi di ricentratura riusano la
 fattorizzazione precedente (correttore a corda) e ne chiedono una nuova solo
-se la ricerca di linea fallisce; il tetto di iterazioni del percorso è
-`4 × max_iter`, perché ogni iterazione costa circa 0,12 s.
+se la ricerca di linea fallisce. Il tetto locale è `4 × max_iter`, saturato
+a `INT_MAX`, con il budget globale condiviso fra i percorsi.
+
+Dopo il ripristino delle variabili e dei moltiplicatori eliminati, Primal
+ricontrolla ammissibilità, stazionarietà, complementarità e gap sulle
+righe coniche assemblate prima della sostituzione. Se il punto supera
+anche questo controllo, il runner lo verifica indipendentemente sulle
+righe del CBF. Se il controllo interno fallisce, il percorso sparso
+ordinario usa il budget residuo.
 
 Misurato il **2026-12-24** con il runner ufficiale, un thread, `1e-8`,
 limite 60 s, export pulito di `e36c9d8` con questi file:
@@ -532,10 +560,10 @@ piccoli sotto `--wide-kkt` (`allow_qd=2`): analisi con ordinamento "large"
 (prima `sym_amd`, che su db-joint non finiva una iterazione in oltre 100 s),
 regolarizzazione `1e-8`, `forcing` `2e-8` e punto iniziale con margine pari a
 0,1 volte la scala dei dati. Su `db-joint-soerensen` (n=4,43 milioni, 26,3
-milioni di nonzeri in L) il solver ora esegue iterazioni di 0,65–1,4 s e porta
-il gap da `3.9e5` a `0.8` in 50 s, ma non converge a `1e-8`: la residuo duale
-si ferma a `3e-7` e dopo un secondo tentativo esce con errore. L'esito sul
-runner resta `wall_timeout` a 60 s, con 5,0 GiB di RSS (prima 2,3 GiB).
+milioni di coefficienti non nulli in L) la prova diagnostica del 24 dicembre
+ha misurato iterazioni di 0,65–1,4 s e un calo del gap da `3.9e5` a `0.8`
+in 50 s. Il residuo duale si è fermato a `3e-7` e il secondo tentativo
+si è concluso con errore. La tabella sopra riporta l'esito del runner.
 
 ## Pilota QP Mittelmann
 

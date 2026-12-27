@@ -425,28 +425,23 @@ repeats under the 60 s budget.
 Both solvers run on the original CBF instances with one thread, a 60 s
 wall limit and an 8 GiB RSS budget. Independent verification requires
 `1e-8`. Primal uses `--wide-kkt` and Clarabel is at version 0.11.1.
-The chainsing results are from **2026-12-19** and show medians from three
-alternating runs per solver and the maximum RSS. The db results are from
-**2026-12-22** (db-joint) and **2026-12-24** (db-plate-yield-line), with one run per solver and
-instance.
+Measured on **2026-12-26** on an Apple M5 Max, with one run per solver
+and instance. Solve time covers `PRIMAL_optimize` for Primal and excludes
+solver construction for Clarabel. Wall time includes setup and verification.
 
 | Instance | CBF variables × rows | Primal solve / wall (s) | Peak Primal RSS (GiB) | Primal result | Clarabel solve / wall (s) | Clarabel result |
 |---|---:|---:|---:|---|---:|---|
-| db-joint-soerensen | 1,478,669 × 1,978,142 | — / 60.056 | 2.16 | Timeout | 42.125 / 45.171 | NumericalError |
-| chainsing-50000-1 | 649,976 × 499,982 | **0.088 / 1.632** | 0.50 | **Verified 3/3** | 1.642 / 2.649 | Verified 3/3 |
-| chainsing-50000-2 | 499,985 × 399,988 | **0.069 / 1.222** | 0.42 | **Verified 3/3** | 4.259 / 5.083 | Verified 3/3 |
-| chainsing-50000-3 | 349,991 × 299,992 | **0.052 / 0.811** | 0.32 | **Verified 3/3** | 2.621 / 3.240 | Outside tolerance |
-| db-plate-yield-line | 330,508 × 502,278 | 48.654 / 49.653 | 0.91 | **Verified 1/1** | 7.111 / 7.991 | Complementarity outside tolerance |
+| db-joint-soerensen | 1,478,669 × 1,978,142 | — / 60.060 | 4.58 | Timeout | 41.994 / 45.052 | NumericalError |
+| chainsing-50000-1 | 649,976 × 499,982 | **0.110 / 1.583** | 0.55 | **Verified** | 1.532 / 2.425 | Verified |
+| chainsing-50000-2 | 499,985 × 399,988 | **0.088 / 1.091** | 0.45 | **Verified** | 3.976 / 4.701 | Verified |
+| chainsing-50000-3 | 349,991 × 299,992 | **0.064 / 0.716** | 0.36 | **Verified** | 2.449 / 2.986 | Complementarity outside tolerance |
+| db-plate-yield-line | 330,508 × 502,278 | **48.524 / 49.503** | 0.91 | **Verified** | 7.024 / 7.860 | Complementarity outside tolerance |
 
-Bold marks the winner of each row: a verified result beats a failed one, and
-among verified results the faster solve wins. db-joint-soerensen has no winner.
+Bold identifies the fastest verified result in each row. Primal wins all
+three chainsing cases and `db-plate-yield-line`. Both solvers are still short
+of a verified optimum on `db-joint-soerensen` under these limits.
 
-**Summary:** Primal wins 4 of 5 instances (all three chainsing cases and
-db-plate-yield-line, where Clarabel fails the `1e-8` check); neither solver
-solves db-joint-soerensen. Clarabel is faster on db-plate-yield-line (7.1 s
-against 48.7 s) but its result is not verified.
-
-[Chainsing measurements](BENCHMARKS.md#riduzione-degli-epigrafi-ruotati) ·
+[Chainsing measurements](BENCHMARKS.md#verifica-corrente-dei-casi-chainsing) ·
 [Db measurements](BENCHMARKS.md#verifica-delle-istanze-db-entro-60-s) ·
 [Reproduce the comparison](docs/mittelmann.md#wide-cone-augmented-kkt)
 
