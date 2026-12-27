@@ -565,6 +565,14 @@ ha misurato iterazioni di 0,65–1,4 s e un calo del gap da `3.9e5` a `0.8`
 in 50 s. Il residuo duale si è fermato a `3e-7` e il secondo tentativo
 si è concluso con errore. La tabella sopra riporta l'esito del runner.
 
+Una prova diagnostica del **2026-12-26** ha saltato GMRES per le direzioni
+supernodali che già soddisfacevano la soglia `2e-8` sul sistema di Newton.
+Entro 60 s la base ha eseguito 40 chiamate a GMRES e raggiunto un gap
+interno di `0.297`. La variante ne ha eseguite 16 e ha raggiunto `0.115`.
+Il residuo duale interno della variante era `9.05e-7`, rispetto a
+`5.79e-7` nella base. Entrambe le prove sono scadute prima di produrre
+un punto da verificare sul CBF. La variante è rimasta sperimentale.
+
 ## Pilota QP Mittelmann
 
 Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con
