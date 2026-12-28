@@ -381,13 +381,14 @@ Misurata il **2026-12-26** su Apple M5 Max con Apple clang 21 a `-O2`
 e Clarabel 0.11.1. Una prova per solver e istanza sul CBF originale,
 un thread, 60 s nel solver e di parete, 8 GiB per processo. Il runner
 usa `--wide-kkt` per Primal e verifica gli errori scalati a `1e-8`.
-La prova di `db-joint-soerensen` include la LDL a supernodi di `178be1b`
-e il controllo dopo il ripristino degli alias. La prova di
+La riga Primal di `db-joint-soerensen` è stata rimisurata il
+**2026-12-27** sulla revisione `e9a3ef3`, che include la LDL a supernodi.
+La prova di
 `db-plate-yield-line` include anche la correzione del limite di iterazioni.
 
 | Istanza | Solver | Esito | Solve (s) | Parete (s) | Picco RSS (GiB) | Errore massimo di verifica |
 |---|---|---|---:|---:|---:|---:|
-| db-joint-soerensen | Primal | Timeout in solve | — | 60.060 | 4.58 | — |
+| db-joint-soerensen | Primal | Timeout in solve | — | 60.071 | 4.68 | — |
 | db-joint-soerensen | Clarabel | NumericalError | 41.994 | 45.052 | 3.58 | — |
 | db-plate-yield-line | Primal | Ottimo verificato | 48.524 | 49.503 | 0.91 | `4.97e-9` |
 | db-plate-yield-line | Clarabel | Solved, complementarità fuori soglia | 7.024 | 7.860 | 0.90 | `1.39e-3` |
@@ -565,6 +566,8 @@ ha misurato iterazioni di 0,65–1,4 s e un calo del gap da `3.9e5` a `0.8`
 in 50 s. Il residuo duale si è fermato a `3e-7` e il secondo tentativo
 si è concluso con errore. La tabella sopra riporta l'esito del runner.
 
+#### Diagnostica delle direzioni di Newton su db-joint-soerensen
+
 Una prova diagnostica del **2026-12-26** ha saltato GMRES per le direzioni
 supernodali che già soddisfacevano la soglia `2e-8` sul sistema di Newton.
 Entro 60 s la base ha eseguito 40 chiamate a GMRES e raggiunto un gap
@@ -572,6 +575,38 @@ interno di `0.297`. La variante ne ha eseguite 16 e ha raggiunto `0.115`.
 Il residuo duale interno della variante era `9.05e-7`, rispetto a
 `5.79e-7` nella base. Entrambe le prove sono scadute prima di produrre
 un punto da verificare sul CBF. La variante è rimasta sperimentale.
+
+Le prove successive usano lo stesso CBF e lo stesso limite di 60 s e
+8 GiB. Il gap e il residuo duale sono quelli dell'ultimo iterato
+registrato dal solver. Tutte le righe seguenti sono diagnostiche e
+terminano al limite di tempo.
+
+| Variante | Iterati | Gap interno | Residuo duale interno | Picco RSS (GiB) |
+|---|---:|---:|---:|---:|
+| Accettazione del residuo Newton a `2e-8` | 54 | `0.115` | `9.05e-7` | 4.62 |
+| Test separato sulla stazionarietà in Newton | 36 | `7.88` | `7.27e-10` | 4.63 |
+| LDL dopo sostituzione degli alias | 53 | `0.0161` | `8.95e-8` | 4.33 |
+| LDL ridotta e correttore per incremento | 57 | `0.00619` | `5.65e-8` | 4.37 |
+| Raffinamento tardivo del solo correttore | 53 | `0.0154` | `1.63e-8` | 4.37 |
+
+La sostituzione elimina 499.776 variabili e altrettante uguaglianze,
+oltre a 145.680 vincoli di segno implicati dai coni. Il KKT scende
+da 4.434.371 a 3.289.139 righe. Il correttore parte dalla direzione
+affine verificata e usa la stessa fattorizzazione per risolvere la
+differenza dei termini noti. La direzione risultante è controllata
+sul KKT senza regolarizzazione.
+
+Il raffinamento del solo correttore applica il test di
+stazionarietà dopo che il gap interno scende sotto `0.2` e
+il residuo primale sotto `1e-8`. La maggiore accuratezza
+ha ridotto il numero di iterati ottenuti entro 60 s. Il miglior
+gap resta quello del correttore per incremento.
+
+Una terza passata sulle uguaglianze con al massimo sei coefficienti
+ha ridotto il KKT a 2.291.907 righe. Il lavoro stimato della
+fattorizzazione è rimasto vicino a `3.8e9` operazioni per iterazione.
+La prova del **2026-12-27** si è fermata con gap `0.0249` e residuo
+duale `2.35e-7` in 4,09 GiB.
 
 ## Pilota QP Mittelmann
 

@@ -426,12 +426,13 @@ Both solvers run on the original CBF instances with one thread, a 60 s
 wall limit and an 8 GiB RSS budget. Independent verification requires
 `1e-8`. Primal uses `--wide-kkt` and Clarabel is at version 0.11.1.
 Measured on **2026-12-26** on an Apple M5 Max, with one run per solver
-and instance. Solve time covers `PRIMAL_optimize` for Primal and excludes
+and instance. Primal's `db-joint-soerensen` run was repeated on **2026-12-27**.
+Solve time covers `PRIMAL_optimize` for Primal and excludes
 solver construction for Clarabel. Wall time includes setup and verification.
 
 | Instance | CBF variables × rows | Primal solve / wall (s) | Peak Primal RSS (GiB) | Primal result | Clarabel solve / wall (s) | Clarabel result |
 |---|---:|---:|---:|---|---:|---|
-| db-joint-soerensen | 1,478,669 × 1,978,142 | — / 60.060 | 4.58 | Timeout | 41.994 / 45.052 | NumericalError |
+| db-joint-soerensen | 1,478,669 × 1,978,142 | — / 60.071 | 4.68 | Timeout | 41.994 / 45.052 | NumericalError |
 | chainsing-50000-1 | 649,976 × 499,982 | **0.110 / 1.583** | 0.55 | **Verified** | 1.532 / 2.425 | Verified |
 | chainsing-50000-2 | 499,985 × 399,988 | **0.088 / 1.091** | 0.45 | **Verified** | 3.976 / 4.701 | Verified |
 | chainsing-50000-3 | 349,991 × 299,992 | **0.064 / 0.716** | 0.36 | **Verified** | 2.449 / 2.986 | Complementarity outside tolerance |
@@ -443,6 +444,7 @@ of a verified optimum on `db-joint-soerensen` under these limits.
 
 [Chainsing measurements](BENCHMARKS.md#verifica-corrente-dei-casi-chainsing) ·
 [Db measurements](BENCHMARKS.md#verifica-delle-istanze-db-entro-60-s) ·
+[Joint SOCP diagnostics](BENCHMARKS.md#diagnostica-delle-direzioni-di-newton-su-db-joint-soerensen) ·
 [Reproduce the comparison](docs/mittelmann.md#wide-cone-augmented-kkt)
 
 ### Public instance sets
