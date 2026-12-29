@@ -608,6 +608,36 @@ fattorizzazione è rimasto vicino a `3.8e9` operazioni per iterazione.
 La prova del **2026-12-27** si è fermata con gap `0.0249` e residuo
 duale `2.35e-7` in 4,09 GiB.
 
+#### Diagonalizzazione dei blocchi Lorentz su db-joint-soerensen
+
+Le prove del **2026-12-27** e **2026-12-28** partono dal
+KKT ridotto e dal correttore per incremento. Ogni prova usa
+un thread, 60 s di parete e il limite RSS di 8 GiB. I gap
+e i residui riportati vengono dall'ultimo iterato registrato.
+
+| Variante sperimentale | Iterati | Gap interno | Residuo duale interno | Picco RSS (GiB) |
+|---|---:|---:|---:|---:|
+| Eliminazione dei moltiplicatori ortante a supporto singolo | 56 | `0.00728` | `5.88e-8` | 4.53 |
+| Passi distinti dopo la fattibilità primale | 58 | `0.00512` | `3.99e-8` | 4.33 |
+| Metrica NT spettrale dei SOC tridimensionali | 84 | `0.00170` | `6.40e-6` | 4.39 |
+| Metrica e correttore SOC tridimensionali in coordinate spettrali | 81 | `0.00146` | `6.91e-6` | 4.39 |
+
+La condensazione dell'ortante elimina 250.617 incognite dal
+fattore e lascia circa `3.77e9` operazioni stimate per
+fattorizzazione. La metrica spettrale riduce le invocazioni di
+GMRES da 29 a 11, con residuo duale più alto. Nel tentativo di
+riusare la LDL, tutti i 31 predittori hanno richiesto una nuova
+fattorizzazione. La proiezione semiliscia ha accettato passi fino
+a `0.0078125` e il suo gap è sceso da `0.1175` a `0.07091`
+in 16 iterati registrati. Le prove restano diagnostiche.
+
+La sonda spettrale ha salvato l'iterato 77 prima del limite di
+60 s, con un picco di 4,41 GiB. Dopo il timeout, il verificatore
+indipendente ha letto il punto salvato e il CBF originale.
+Il residuo primale era `3.70e-11`, il residuo duale `7.31e-7`,
+il gap relativo `0.00405` e la complementarità `0.00533`.
+Il punto non ha superato la verifica di ottimalità a `1e-8`.
+
 ## Pilota QP Mittelmann
 
 Eseguito il **2026-12-06** su Apple M5 Max, 128 GiB, macOS 27.2.1, con

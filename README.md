@@ -444,7 +444,7 @@ of a verified optimum on `db-joint-soerensen` under these limits.
 
 [Chainsing measurements](BENCHMARKS.md#verifica-corrente-dei-casi-chainsing) ·
 [Db measurements](BENCHMARKS.md#verifica-delle-istanze-db-entro-60-s) ·
-[Joint SOCP diagnostics](BENCHMARKS.md#diagnostica-delle-direzioni-di-newton-su-db-joint-soerensen) ·
+[Joint SOCP diagnostics](BENCHMARKS.md#diagonalizzazione-dei-blocchi-lorentz-su-db-joint-soerensen) ·
 [Reproduce the comparison](docs/mittelmann.md#wide-cone-augmented-kkt)
 
 ### Public instance sets
